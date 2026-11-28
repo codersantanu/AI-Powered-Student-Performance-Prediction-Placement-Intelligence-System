@@ -4,11 +4,14 @@ import uuid
 from datetime import datetime, timezone
 from flask import Blueprint, current_app, jsonify, request, send_from_directory
 from sqlalchemy import func, select
+from sqlalchemy.orm import joinedload
 from .extensions import db
+from .assessment_models import SpecialAssessment, SpecialAssessmentAttempt
 from .models import AcademicRecord, Assessment, AssessmentAttempt, Prediction, Question, SkillEntry, StudyGoal, StudySession
 from .validation import ApiError, date_value, number, owned, record_public, strings, student_required, text, url_value
 from .recommendations import recommendations_for
-from .assessment_results import result_public
+from .assessment_results import result_public, special_result_public
+from .special_assessments import public_special_assessment
 
 student_bp = Blueprint('student', __name__)
 
@@ -122,8 +125,30 @@ def dashboard(user):
     sessions = db.session.scalars(select(StudySession).filter_by(student_id=user.id).order_by(StudySession.date)).all()
     attempts = db.session.scalars(select(AssessmentAttempt).filter(AssessmentAttempt.student_id == user.id, AssessmentAttempt.submitted_at.isnot(None)).order_by(AssessmentAttempt.submitted_at)).all()
     upcoming = db.session.scalars(select(Assessment).where(Assessment.due_at.is_(None) | (Assessment.due_at >= datetime.now(timezone.utc))).order_by(Assessment.due_at)).all()
+    special_attempts = db.session.scalars(
+        select(SpecialAssessmentAttempt)
+        .options(
+            joinedload(SpecialAssessmentAttempt.assessment),
+            joinedload(SpecialAssessmentAttempt.result),
+        )
+        .where(
+            SpecialAssessmentAttempt.student_profile_id == user.profile.id,
+            SpecialAssessmentAttempt.submitted_at.is_not(None),
+        )
+        .order_by(SpecialAssessmentAttempt.submitted_at.desc())
+    ).all()
+    special_upcoming = db.session.scalars(
+        select(SpecialAssessment)
+        .where(SpecialAssessment.is_published.is_(True))
+        .order_by(SpecialAssessment.id)
+    ).all()
     prediction = db.session.scalars(select(Prediction).filter_by(student_id=user.id).order_by(Prediction.created_at.desc(), Prediction.id.desc())).first()
-    return jsonify(profile=user.profile.public(), academicRecords=[record_public(r) for r in records], studySessions=[record_public(s) for s in sessions], assessmentResults=[result_public(a) for a in attempts], upcomingAssessments=[assessment_public(a) for a in upcoming], prediction=prediction_public(prediction), recommendations=recommendations_for(user.id), goals=[record_public(g) for g in db.session.scalars(select(StudyGoal).filter_by(student_id=user.id)).all()])
+    results = [result_public(attempt) for attempt in attempts]
+    results.extend(special_result_public(attempt) for attempt in special_attempts)
+    results.sort(key=lambda result: result.get('date') or '', reverse=True)
+    upcoming_assessments = [assessment_public(assessment) for assessment in upcoming]
+    upcoming_assessments.extend(public_special_assessment(assessment) for assessment in special_upcoming)
+    return jsonify(profile=user.profile.public(), academicRecords=[record_public(r) for r in records], studySessions=[record_public(s) for s in sessions], assessmentResults=results, upcomingAssessments=upcoming_assessments, prediction=prediction_public(prediction), recommendations=recommendations_for(user.id), goals=[record_public(g) for g in db.session.scalars(select(StudyGoal).filter_by(student_id=user.id)).all()])
 
 
 @student_bp.route('/student/study-sessions', methods=['GET', 'POST'])

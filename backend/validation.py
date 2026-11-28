@@ -38,6 +38,10 @@ def number(data, key, minimum=None, maximum=None, required=False, integer=False)
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise ApiError(f'{key} must be numeric.')
+    if integer and isinstance(value, float) and not value.is_integer():
+        raise ApiError(f'{key} must be an integer.')
+    if integer and isinstance(value, str) and not re.fullmatch(r'[+-]?\d+', value.strip()):
+        raise ApiError(f'{key} must be an integer.')
     try:
         value = int(value) if integer else float(value)
     except (TypeError, ValueError):
@@ -143,7 +147,12 @@ def owned(model, student_id, record_id):
 
 
 def record_public(record):
-    result = {column.name: getattr(record, column.name) for column in record.__table__.columns}
-    if 'student_id' in result:
-        result['studentName'] = db.session.get(User, result['student_id']).name
+    result = {
+        re.sub(r'_([a-z])', lambda match: match.group(1).upper(), column.name): getattr(record, column.name)
+        for column in record.__table__.columns
+    }
+    if 'studentId' in result:
+        student = db.session.get(User, result['studentId'])
+        if student:
+            result['studentName'] = student.name
     return result

@@ -16,11 +16,19 @@ def public_user(user):
 
 def session_response(user):
     token = create_access_token(identity=str(user.id), additional_claims={'role': user.role})
-    response = jsonify(user=user.public(), access_token=token, csrf_token=get_csrf_token(token), token_type='Bearer')
-    
     from flask import current_app
-    if 'cookies' in current_app.config.get('JWT_TOKEN_LOCATION', []):
+
+    cookie_auth = 'cookies' in current_app.config.get('JWT_TOKEN_LOCATION', [])
+    payload = {'user': user.public(), 'csrf_token': get_csrf_token(token)}
+    if cookie_auth:
+        response = jsonify(payload)
         set_access_cookies(response, token)
+    else:
+        response = jsonify({
+            **payload,
+            'access_token': token,
+            'token_type': 'Bearer',
+        })
     return response
 
 

@@ -1,8 +1,8 @@
 import { chromium, expect, test } from '@playwright/test';
 
-const baseUrl = process.env.TEST_URL || 'http://localhost:5173';
+const baseUrl = process.env.TEST_URL || `http://localhost:${process.env.VITE_TEST_PORT || '5173'}`;
 
-test('landing navigation and frontend-only account forms', async () => {
+test('landing navigation and account forms report an unavailable API', async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const errors = [];
@@ -19,8 +19,9 @@ test('landing navigation and frontend-only account forms', async () => {
     await page.getByLabel('Email address').fill('test@example.com');
     await page.getByLabel('Password', { exact: true }).fill('TestPassword123!');
     await page.getByLabel('Confirm password').fill('TestPassword123!');
+    await page.route('**/auth/register', (route) => route.abort());
     await page.getByRole('button', { name: 'Create Account', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('Flask backend');
+    await expect(page.getByRole('alert')).toContainText('Unable to reach the server');
     await page.getByRole('link', { name: 'Login', exact: true }).click();
     await expect(page).toHaveURL(`${baseUrl}/login`);
     await expect(page.getByText('Continue with Demo Account')).toHaveCount(0);

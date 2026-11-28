@@ -1,19 +1,216 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Brain, Code2, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useResource } from '../../hooks/useWorkspace';
+import { Database, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useResource } from '../../hooks/useWorkspace';
 import { adminService } from '../../services/adminService';
+import { assessmentService } from '../../services/assessmentService';
 import { errorMessage } from '../../services/api';
-import { previewStore } from '../../data/preview';
-import type { AdminQuestion, Assessment } from '../../types';
+import type { AdminQuestion, ImportedAssessment } from '../../types';
 import { Badge, Card, DataTable, ErrorState, FormError, LoadingState, Modal, PageHeading, SaveButton } from '../../components/dashboard/Page';
-function QuestionForm({ question, onClose, onSaved }: { question?: AdminQuestion; onClose: () => void; onSaved: () => void }) { const { isPreview } = useAuth(); const [text, setText] = useState(question?.text || ''); const [options, setOptions] = useState(question?.options || ['', '', '', '']); const [correct, setCorrect] = useState(String(question?.correctIndex ?? 0)); const [category, setCategory] = useState(question?.category || 'Python'); const [difficulty, setDifficulty] = useState(question?.difficulty || 'Basic'); const [explanation, setExplanation] = useState(question?.explanation || ''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const submit = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setError(''); try { if (isPreview) throw new Error('The official question bank is read-only in preview mode. Connect the backend to add or edit questions.'); const data = { text, options, correctIndex: Number(correct), category, difficulty, explanation }; if (question) await adminService.updateQuestion(question.id, data); else await adminService.addQuestion(data); onSaved(); } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); } }; return <Modal title={question ? 'Edit assessment question' : 'Add assessment question'} onClose={onClose}><form className="modal-form" onSubmit={submit}><label className="form-field">Question text<textarea required rows={3} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} /></label><div className="form-grid">{options.map((option, i) => <label className="form-field" key={i}>Option {String.fromCharCode(65 + i)}<input required maxLength={500} value={option} onChange={(e) => setOptions((previous) => previous.map((o, j) => j === i ? e.target.value : o))} /></label>)}</div><div className="form-grid"><label className="form-field">Correct option<select value={correct} onChange={(e) => setCorrect(e.target.value)}>{options.map((_, i) => <option key={i} value={i}>{String.fromCharCode(65 + i)}</option>)}</select></label><label className="form-field">Category<input required maxLength={100} list="question-categories" value={category} onChange={(e) => setCategory(e.target.value)} /><datalist id="question-categories">{['Python', 'Java', 'C', 'C++', 'Data Structures', 'DBMS', 'Operating Systems', 'Computer Networks', 'Artificial Intelligence', 'Machine Learning', 'Web Development', 'Psychometric'].map((c) => <option key={c} value={c} />)}</datalist></label></div><label className="form-field">Difficulty<select value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>{['Basic', 'Intermediate', 'Advanced'].map((d) => <option key={d}>{d}</option>)}</select></label><label className="form-field">Answer explanation<textarea rows={2} maxLength={2000} value={explanation} onChange={(e) => setExplanation(e.target.value)} /></label><FormError message={error} /><div className="modal-actions"><button type="button" className="button button--secondary" onClick={onClose}>Cancel</button><SaveButton loading={busy}>Save Question</SaveButton></div></form></Modal>; }
-function AssessmentForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) { const { isPreview } = useAuth(); const [title, setTitle] = useState(''); const [category, setCategory] = useState('Python'); const [difficulty, setDifficulty] = useState('Basic'); const [duration, setDuration] = useState('10'); const [dueAt, setDueAt] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const submit = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setError(''); try { if (isPreview) throw new Error('Publishing assessments requires the authenticated backend.'); await adminService.addAssessment({ title, category, difficulty, durationMinutes: Number(duration), dueAt: dueAt ? new Date(dueAt).toISOString() : null }); onSaved(); } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); } }; return <Modal title="Publish an assessment" onClose={onClose}><form className="modal-form" onSubmit={submit}><p className="form-description">Students receive randomly selected questions from the official bank matching this subject and difficulty.</p><label className="form-field">Assessment title<input required maxLength={160} value={title} onChange={(e) => setTitle(e.target.value)} /></label><div className="form-grid"><label className="form-field">Subject<select value={category} onChange={(e) => setCategory(e.target.value)}>{['Python', 'Java', 'C', 'C++', 'Data Structures', 'DBMS', 'Operating Systems', 'Computer Networks', 'Artificial Intelligence', 'Machine Learning', 'Web Development', 'Psychometric'].map((c) => <option key={c}>{c}</option>)}</select></label><label className="form-field">Difficulty<select value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>{['Basic', 'Intermediate', 'Advanced'].map((d) => <option key={d}>{d}</option>)}</select></label></div><div className="form-grid"><label className="form-field">Duration (minutes)<input type="number" required min={1} max={180} value={duration} onChange={(e) => setDuration(e.target.value)} /></label><label className="form-field">Due date (optional)<input type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} /></label></div><FormError message={error} /><div className="modal-actions"><button type="button" className="button button--secondary" onClick={onClose}>Cancel</button><SaveButton loading={busy}>Publish Assessment</SaveButton></div></form></Modal>; }
-export default function AssessmentManagement() {
-  const { isPreview } = useAuth(); const assessments = useResource<Assessment[]>('/admin/assessments', isPreview ? previewStore.assessments : null); const questions = useResource<AdminQuestion[]>('/admin/questions', isPreview ? previewStore.adminQuestions : null); const [tab, setTab] = useState('assessments'); const [query, setQuery] = useState(''); const [question, setQuestion] = useState<AdminQuestion | 'new' | null>(null); const [assessmentOpen, setAssessmentOpen] = useState(false); const [deleting, setDeleting] = useState<AdminQuestion | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const filtered = (questions.data || []).filter((q) => `${q.text} ${q.category}`.toLowerCase().includes(query.toLowerCase()));
-  const remove = async () => { if (!deleting) return; setBusy(true); try { if (isPreview) throw new Error('The official question bank is read-only in preview mode.'); await adminService.deleteQuestion(deleting.id); setDeleting(null); questions.reload(); } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); } };
-  return <><PageHeading title="Assessments & Questions" description="Publish meaningful assessments and manage your official question bank." actions={<button type="button" className="button button--primary" onClick={() => tab === 'assessments' ? setAssessmentOpen(true) : setQuestion('new')}><Plus size={16} />{tab === 'assessments' ? 'Publish Assessment' : 'Add Question'}</button>} />{assessments.loading || questions.loading ? <LoadingState /> : assessments.error || questions.error ? <ErrorState message={assessments.error || questions.error} /> : <><div className="pill-tabs admin-tabs"><button type="button" className={tab === 'assessments' ? 'active' : ''} onClick={() => setTab('assessments')}><Brain size={15} />Assessments</button><button type="button" className={tab === 'questions' ? 'active' : ''} onClick={() => setTab('questions')}><Code2 size={15} />Question Bank</button></div><Card>{tab === 'assessments' ? <DataTable columns={['Assessment', 'Subject', 'Difficulty', 'Questions', 'Duration', 'Due date']} empty={!assessments.data?.length}>{assessments.data?.map((a) => <tr key={a.id}><td><strong>{a.title}</strong></td><td>{a.category}</td><td><Badge tone="blue">{a.difficulty}</Badge></td><td>{a.questionCount}</td><td>{a.duration} minutes</td><td>{a.dueAt ? new Date(a.dueAt).toLocaleDateString() : 'Practice'}</td></tr>)}</DataTable> : <><div className="table-toolbar"><div className="table-search"><SearchIcon /><input aria-label="Search question bank" placeholder="Search questions or subjects…" value={query} onChange={(e) => setQuery(e.target.value)} /></div><Badge>{filtered.length} questions</Badge></div><DataTable columns={['Question', 'Subject', 'Difficulty', 'Actions']} empty={!filtered.length}>{filtered.map((q) => <tr key={q.id}><td><strong>{q.text}</strong></td><td>{q.category}</td><td><Badge tone="neutral">{q.difficulty}</Badge></td><td><div className="table-actions"><button type="button" className="icon-button" aria-label={`Edit question ${q.id}`} onClick={() => setQuestion(q)}><Pencil size={15} /></button><button type="button" className="icon-button danger-icon" aria-label={`Delete question ${q.id}`} onClick={() => setDeleting(q)}><Trash2 size={15} /></button></div></td></tr>)}</DataTable></>}</Card></>}<FormError message={error} />{question && <QuestionForm question={question === 'new' ? undefined : question} onClose={() => setQuestion(null)} onSaved={() => { setQuestion(null); questions.reload(); }} />}{assessmentOpen && <AssessmentForm onClose={() => setAssessmentOpen(false)} onSaved={() => { setAssessmentOpen(false); assessments.reload(); }} />}{deleting && <Modal title="Delete this question?" onClose={() => setDeleting(null)}><div className="modal-form"><p className="form-description">This question will be removed from the official bank. Existing completed assessment results are preserved.</p><div className="modal-actions"><button type="button" className="button button--secondary" onClick={() => setDeleting(null)}>Keep Question</button><button type="button" className="button button--danger" disabled={busy} onClick={() => void remove()}>{busy ? 'Deleting…' : 'Delete Question'}</button></div></div></Modal>}</>;
+
+function QuestionForm({
+  question,
+  isPreview,
+  onClose,
+  onSaved,
+}: {
+  question?: AdminQuestion;
+  isPreview: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [text, setText] = useState(question?.text || '');
+  const [options, setOptions] = useState(question?.options || ['', '', '', '']);
+  const [correctIndex, setCorrectIndex] = useState(String(question?.correctIndex ?? 0));
+  const [category, setCategory] = useState(question?.category || '');
+  const [difficulty, setDifficulty] = useState(question?.difficulty || 'Basic');
+  const [explanation, setExplanation] = useState(question?.explanation || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      if (isPreview) throw new Error('Question-bank changes require the live Flask API.');
+      const data = { text, options, correctIndex: Number(correctIndex), category, difficulty, explanation };
+      if (question) await adminService.updateQuestion(question.id, data);
+      else await adminService.addQuestion(data);
+      onSaved();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title={question ? 'Edit question' : 'Add question'} onClose={onClose} wide>
+      <form className="modal-form" onSubmit={(event) => void submit(event)}>
+        <p className="form-description">These questions belong to the generic assessment bank; imported technical, behavioural, and psychometric source suites remain preserved separately.</p>
+        <label className="form-field">Question text
+          <textarea required maxLength={2000} rows={3} value={text} onChange={(event) => setText(event.target.value)} />
+        </label>
+        {options.map((option, index) => (
+          <label className="form-field" key={index}>Option {index + 1}
+            <input required maxLength={500} value={option} onChange={(event) => setOptions((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} />
+          </label>
+        ))}
+        <div className="form-grid">
+          <label className="form-field">Correct answer
+            <select value={correctIndex} onChange={(event) => setCorrectIndex(event.target.value)}>
+              {options.map((_, index) => <option key={index} value={index}>Option {index + 1}</option>)}
+            </select>
+          </label>
+          <label className="form-field">Difficulty
+            <select value={difficulty} onChange={(event) => setDifficulty(event.target.value)}>
+              <option>Basic</option>
+              <option>Intermediate</option>
+              <option>Advanced</option>
+            </select>
+          </label>
+        </div>
+        <label className="form-field">Category
+          <input required maxLength={100} value={category} onChange={(event) => setCategory(event.target.value)} />
+        </label>
+        <label className="form-field">Explanation (optional)
+          <textarea maxLength={2000} rows={3} value={explanation} onChange={(event) => setExplanation(event.target.value)} />
+        </label>
+        <FormError message={error} />
+        <div className="modal-actions">
+          <button type="button" className="button button--secondary" onClick={onClose}>Cancel</button>
+          <SaveButton loading={busy}>{question ? 'Save question' : 'Add question'}</SaveButton>
+        </div>
+      </form>
+    </Modal>
+  );
 }
-function SearchIcon() { return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>; }
+
+export default function AssessmentManagement() {
+  const { isPreview } = useAuth();
+  const imported = useResource<ImportedAssessment[]>('/admin/special-assessments', isPreview ? [] : null);
+  const questions = useResource<AdminQuestion[]>('/admin/questions', isPreview ? [] : null);
+  const [busyKey, setBusyKey] = useState('');
+  const [error, setError] = useState('');
+  const [editing, setEditing] = useState<AdminQuestion | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<AdminQuestion | null>(null);
+
+  const toggle = async (item: ImportedAssessment) => {
+    const key = `${item.kind}:${item.id}`;
+    setBusyKey(key);
+    setError('');
+    try {
+      if (isPreview) throw new Error('Publishing imported assessments requires the live Flask API.');
+      await assessmentService.setImportedPublished(item.kind, item.id, !item.published);
+      imported.reload();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const removeQuestion = async () => {
+    if (!deleting) return;
+    setBusyKey(`question:${deleting.id}`);
+    setError('');
+    try {
+      if (isPreview) throw new Error('Question-bank changes require the live Flask API.');
+      await adminService.deleteQuestion(deleting.id);
+      setDeleting(null);
+      questions.reload();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  return (
+    <>
+      <PageHeading
+        title="Assessment Management"
+        description="Manage the generic question bank and control access to imported assessment suites."
+      />
+      <Card>
+        <div className="card-heading">
+          <div>
+            <h2>Imported assessment visibility</h2>
+            <p>Original questions and scoring data are preserved in the assessment database. Psychometric dimension scores are unavailable when source mappings are missing.</p>
+          </div>
+          <Badge tone="purple"><Database size={13} />SQLite assessment banks</Badge>
+        </div>
+        {imported.loading ? <LoadingState /> : imported.error ? <ErrorState message={imported.error} /> : imported.data?.length ? (
+          <DataTable columns={['Assessment', 'Type', 'Questions', 'Submissions', 'Scoring', 'Visibility', 'Student access']} empty={false}>
+            {imported.data.map((item) => (
+              <tr key={`${item.kind}:${item.id}`}>
+                <td><strong>{item.title}</strong></td>
+                <td>{item.kind}</td>
+                <td>{item.questionCount ?? '—'}</td>
+                <td>{item.attemptCount ?? 0}</td>
+                <td><Badge tone={item.scoringAvailable ? 'green' : 'neutral'}>{item.scoringAvailable ? 'Scored' : item.reflectionOnly ? 'Reflection only' : 'Not configured'}</Badge></td>
+                <td><Badge tone={item.published ? 'green' : 'neutral'}>{item.published ? 'Published' : 'Draft'}</Badge></td>
+                <td>
+                  <button
+                    type="button"
+                    className={`button button--small ${item.published ? 'button--secondary' : 'button--primary'}`}
+                    disabled={busyKey !== ''}
+                    onClick={() => void toggle(item)}
+                  >
+                    {busyKey === `${item.kind}:${item.id}` ? 'Saving…' : item.published ? 'Unpublish' : 'Publish'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </DataTable>
+        ) : (
+          <p className="muted-note">No assessment banks are installed. Run the database migration and the assessment-bank import command.</p>
+        )}
+      </Card>
+
+      <Card>
+        <div className="card-heading">
+          <div>
+            <h2>Generic question bank</h2>
+            <p>Maintain questions used by the generic assessment endpoints. Correct answers and explanations are visible only in this admin workspace.</p>
+          </div>
+          <button type="button" className="button button--primary" disabled={isPreview} onClick={() => setEditing('new')}><Plus size={15} />Add question</button>
+        </div>
+        {questions.loading ? <LoadingState /> : questions.error ? <ErrorState message={questions.error} /> : (
+          <DataTable columns={['Question', 'Category', 'Difficulty', 'Actions']} empty={!questions.data?.length} caption="Generic assessment questions">
+            {questions.data?.map((question) => (
+              <tr key={question.id}>
+                <td><strong>{question.text}</strong><div className="muted-note">Correct answer: {question.options[question.correctIndex]}</div></td>
+                <td>{question.category}</td>
+                <td>{question.difficulty}</td>
+                <td><div className="table-actions">
+                  <button type="button" className="icon-button" aria-label={`Edit question ${question.id}`} onClick={() => setEditing(question)}><Pencil size={15} /></button>
+                  <button type="button" className="icon-button danger-icon" aria-label={`Delete question ${question.id}`} onClick={() => setDeleting(question)}><Trash2 size={15} /></button>
+                </div></td>
+              </tr>
+            ))}
+          </DataTable>
+        )}
+        <FormError message={error} />
+      </Card>
+
+      {editing && <QuestionForm
+        question={editing === 'new' ? undefined : editing}
+        isPreview={isPreview}
+        onClose={() => setEditing(null)}
+        onSaved={() => { setEditing(null); questions.reload(); }}
+      />}
+      {deleting && <Modal title="Delete this question?" onClose={() => setDeleting(null)}>
+        <div className="modal-form">
+          <p className="form-description">This removes the question from future generic assessments. Existing submitted results are preserved.</p>
+          <div className="modal-actions">
+            <button type="button" className="button button--secondary" onClick={() => setDeleting(null)}>Keep question</button>
+            <button type="button" className="button button--danger" disabled={busyKey !== ''} onClick={() => void removeQuestion()}>{busyKey === `question:${deleting.id}` ? 'Deleting…' : 'Delete question'}</button>
+          </div>
+        </div>
+      </Modal>}
+    </>
+  );
+}

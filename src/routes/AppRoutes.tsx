@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { isBackendConfigured } from '../services/api';
 import { Landing, AuthPage, NotFound } from '../pages/Landing';
 import Navbar from '../components/Navbar';
 import DashboardLayout from '../components/dashboard/DashboardLayout';
@@ -25,7 +24,7 @@ function Protected({ role, children }: { role: 'student' | 'admin'; children: Re
   const { user, loading, isPreview } = useAuth(); const location = useLocation();
   if (loading) return <div className="workspace-loading"><LoadingState label="Restoring your secure session…" /></div>;
   if (!user) {
-    if (isPreview && !isBackendConfigured) return <DashboardLayout>{children}</DashboardLayout>;
+    if (isPreview) return <DashboardLayout>{children}</DashboardLayout>;
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
   if (user.role !== role) return <Navigate to={user.role === 'admin' ? '/admin/dashboard' : '/student/dashboard'} replace />;
@@ -40,8 +39,9 @@ export default function AppRoutes() {
     <Route path="/student/profile" element={<Protected role="student"><Profile /></Protected>} />
     <Route path="/student/academic-performance" element={<Protected role="student"><AcademicPerformance /></Protected>} />
     <Route path="/student/study-behaviour" element={<Protected role="student"><StudyBehaviour /></Protected>} />
-    <Route path="/student/psychometric-assessment" element={<Protected role="student"><Assessments psychometric /></Protected>} />
-    <Route path="/student/technical-assessment" element={<Protected role="student"><Assessments /></Protected>} />
+    <Route path="/student/technical-assessment" element={<Protected role="student"><Assessments key="technical" kind="technical" /></Protected>} />
+    <Route path="/student/behavioural-assessment" element={<Protected role="student"><Assessments key="behavioural" kind="behavioural" /></Protected>} />
+    <Route path="/student/psychometric-assessment" element={<Protected role="student"><Assessments key="psychometric" kind="psychometric" /></Protected>} />
     <Route path="/student/skills-experience" element={<Protected role="student"><SkillsExperience /></Protected>} />
     <Route path="/student/performance-prediction" element={<Protected role="student"><PerformancePrediction /></Protected>} />
     <Route path="/student/improvement-recommendations" element={<Protected role="student"><ImprovementRecommendations /></Protected>} />

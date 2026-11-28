@@ -1,10 +1,12 @@
 import click
+from pathlib import Path
 from dotenv import load_dotenv
 from . import create_app
+from .assessment_bank_seed import seed_assessment_banks
 from .extensions import db
 from .models import User
 
-load_dotenv()
+load_dotenv(Path(__file__).with_name('.env'))
 app = create_app()
 
 
@@ -26,5 +28,20 @@ def create_admin(name, email, password):
     print(f'Administrator provisioned: {email}')
 
 
+@app.cli.command('import-assessment-banks')
+def import_assessment_banks():
+    """Import missing assessment content from the preserved source SQL files."""
+    imported = seed_assessment_banks(db.session)
+    db.session.commit()
+    if not imported:
+        click.echo('Assessment banks are already present; existing content and attempts were left unchanged.')
+        return
+    for bank in imported:
+        click.echo(
+            f"Imported {bank['kind']}: {bank['questions']} questions, "
+            f"{bank['options']} options."
+        )
+
+
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=False)
+    app.run(host='127.0.0.1', port=5000, debug=False)

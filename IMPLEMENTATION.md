@@ -1,155 +1,84 @@
-# StudentIQ — Complete workspace implementation
+# StudentIQ implementation and release-audit status
 
-## Existing project inspected
+## Architecture
 
-The supplied project contained React 19, TypeScript, Vite, Tailwind 4, and a landing page. No Python backend, database models, JWT service, trained ML artifact, or API configuration existed. Its landing page, brand, and visual design were retained. Account screens were extended to support real authentication when configured.
+- Frontend: React, TypeScript, Vite, Tailwind CSS, React Router, Recharts, and Axios.
+- Backend: Flask, Flask-SQLAlchemy, Flask-Migrate, Flask-JWT-Extended, scikit-learn, and ReportLab.
+- Local database: SQLite. PostgreSQL can be configured through SQLAlchemy and `psycopg`, but a live PostgreSQL database was not tested in this audit.
+- Authentication: student-only public registration, CLI-created administrators, role-protected admin endpoints, 30-minute JWTs, and selectable cookie or bearer mode. Cookie mode uses HttpOnly cookies and CSRF protection; it no longer returns the access JWT in JSON.
+- API route groups cover health, authentication, student profiles/records, generic assessments, imported assessment suites, predictions/history, reports, and admin management. See the route table in README.md or run `flask --app backend.app routes`.
 
-## Added frontend
+The project was built incrementally. This audit kept the existing architecture and ML integration, corrected specific validation/authentication issues, added the missing generic question-bank UI, and synchronized outdated documentation.
 
-- `src/App.tsx`: authentication provider, protected application routes, page titles, and section scrolling.
-- `src/routes/AppRoutes.tsx`: ten student modules and five administrator modules.
-- `src/context/AuthContext.tsx`: login, registration, session restoration, server-facing roles, logout, and expiry handling.
-- `src/services/api.ts`: Axios, credentials, CSRF support, errors, and authenticated downloads.
-- `src/services/studentService.ts`, `assessmentService.ts`, `predictionService.ts`, `adminService.ts`: typed API integrations.
-- `src/components/DashboardLayout.tsx`: fixed/collapsible sidebar, mobile drawer, search, notifications from upcoming assessments, profile menus, theme toggle, and logout.
-- `src/components/dashboard/Page.tsx`: reusable cards, empty/loading/error states, dialogs, tables, pagination, progress bars, and notices.
-- `src/components/dashboard/Charts.tsx`: Recharts semester, subject, attendance, study-hour, distribution, comparison, assessment, and institutional charts.
-- `src/components/dashboard/Statistics.tsx`: pastel statistic and prediction-summary cards.
-- `src/components/dashboard/SubjectPerformance.tsx`: subject tabs, expandable mastery analysis, revision suggestions, and prediction status.
-- `src/pages/student/`: Dashboard, Profile, AcademicPerformance, StudyBehaviour, Assessments, SkillsExperience, PerformancePrediction, ImprovementRecommendations, and MyReports.
-- `src/pages/admin/`: AdminDashboard, StudentManagement, AcademicRecords, AssessmentManagement, and ReportsAnalytics.
-- `src/hooks/useWorkspace.ts`, `useReports.ts`: authenticated data loading and report history.
-- `src/data/preview.ts`, `assessments.ts`: explicitly labeled sample workspace and preview question banks.
-- `src/utils/reports.ts`: browser-generated PDFs for actual fetched records or watermarked sample previews.
-- `src/dashboard.css`, `src/types.ts`, `src/vite-env.d.ts`: dashboard design system, responsive layouts, dark mode, shared types, and environment definitions.
+## Student and administrator workflows
 
-## Added backend — requires deployment/configuration
+- Students can register, log in, update profiles, read their own academic records, track study sessions/skills/goals, attempt published assessments, view their assessment and prediction history, receive record-based recommendations, and access reports.
+- Admins can manage students and academic records, view dashboards/reports, publish imported assessment suites, and create/edit/delete generic question-bank entries from **Assessment Management**.
+- The generic question bank is separate from the imported technical, behavioural, and psychometric suites. The source suites are preserved and can be published/unpublished; their individual imported questions are not editable in the admin UI.
+- Student routes and test coverage enforce account ownership. Question answer keys/explanations are omitted from student assessment payloads; the scoring is server-side.
+- Psychometric source questions are retained, but the source has no option-to-dimension score mappings. Results remain reflection-only; no dimension scores are fabricated.
 
-All Python files are new; no existing backend was overwritten.
+## Database and migrations
 
-- `backend/__init__.py`: Flask application factory, JWT verification, database/API error handling, and blueprints.
-- `backend/extensions.py`, `models.py`: Flask-SQLAlchemy and PostgreSQL-oriented models.
-- `backend/validation.py`: input validation and ownership/role checks.
-- `backend/auth.py`: registration, login, session restoration, current user, and logout.
-- `backend/student.py`: profile, academic records, dashboard, study-session CRUD, portfolio CRUD, goals, and semester list.
-- `backend/assessments.py`, `assessment_results.py`: published assessments, protected attempts, server-side scoring, answer review, and results.
-- `backend/recommendations.py`: supportive recommendations derived only from the student's stored records.
-- `backend/admin.py`: admin dashboard, student management, verified academic records, assessment publication, question-bank CRUD, and prediction summaries.
-- `backend/prediction.py`, `ml.py`: actual artifact loading, validated model inputs, model metadata, pass/fail estimates, and stored prediction history. No model or probabilities are fabricated.
-- `backend/train_model.py`: Decision Tree and Random Forest training using a user-provided real CSV, grouped splitting support, pipelines, validation-based selection, held-out evaluation, and calibration on validation data only.
-- `backend/reports.py`: eight report categories, report history, and institution/student PDF generation using the stored data.
-- `backend/app.py`, `wsgi.py`, `requirements.txt`, `.env.example`: deployment entry points and dependencies.
-- `backend/tests/test_api.py`: isolated SQLite tests for API behavior. SQLite is used only for tests, not as the production database.
-- `compose.yaml`: local PostgreSQL 17 service. A local database password must be supplied through the environment.
+- SQLite is the local default, and the migration path is Alembic revision `53dc7fa208d7` followed by `9c4a17d2e6f1`.
+- The second migration adds portable `special_assessment_*` tables for imported banks, attempts, responses, and results.
+- `flask import-assessment-banks` parses source INSERT rows idempotently; it does not execute the legacy MySQL SQL scripts.
+- A temporary SQLite database passed migration upgrade, rollback to `53dc7fa208d7`, re-upgrade, `PRAGMA integrity_check`, and `PRAGMA foreign_key_check`.
+- The optional MySQL integration test now checks the current migrated schema and technical-bank workflow. It was skipped because no isolated MySQL `_test` database URL was configured. No live PostgreSQL verification was performed.
 
-## API endpoints implemented in source
+## Machine-learning contract
 
-The frontend uses `/api` by default. Set `VITE_API_URL` to the deployed Flask API root.
+The connected local artifact was runtime-checked as a `RandomForestClassifier` for target `placed` (`0` = Not Placed, `1` = Placed). It accepts these 17 ordered features:
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | `/api/auth/register` | Register a student; password is hashed server-side |
-| POST | `/api/auth/login` | Verify credentials and return user/JWT |
-| GET/POST | `/api/auth/session` | Restore cookie or bearer session |
-| GET | `/api/auth/me` | Current authenticated user |
-| POST | `/api/auth/logout` | Revoke token and clear session |
-| GET/PUT | `/api/student/profile` | Read/update permitted profile fields |
-| GET | `/api/student/dashboard` | Owned student workspace aggregate |
-| GET | `/api/student/academic-records` | Owned verified academic records |
-| GET/POST | `/api/student/study-sessions` | List/create study sessions |
-| PUT/DELETE | `/api/student/study-sessions/:id` | Update/delete owned session |
-| GET/POST | `/api/student/skills` | List/create portfolio entries |
-| PUT/DELETE | `/api/student/skills/:id` | Update/delete owned entry |
-| GET/POST | `/api/student/goals` | List/create study goals |
-| PUT/DELETE | `/api/student/goals/:id` | Update/delete owned goal |
-| GET | `/api/student/semesters` | Available semesters |
-| GET | `/api/assessments` | Published assessments |
-| POST | `/api/assessments/start` | Start an attempt without exposing answer keys |
-| POST | `/api/assessments/submit` | Validate and score an owned attempt |
-| GET | `/api/assessments/results` | Owned submitted results |
-| POST | `/api/predictions/generate` | Generate using the connected trained model |
-| GET | `/api/predictions/history` | Owned prediction history |
-| GET | `/api/predictions/model-metrics` | Real model metadata and held-out metrics |
-| GET | `/api/student/reports` | Report catalog |
-| GET | `/api/student/reports/history` | Owned report history |
-| GET | `/api/student/reports/:key` | Actual report data |
-| GET | `/api/student/reports/:key/download` | Authenticated student PDF |
-| GET | `/api/admin/dashboard` | Institution aggregates |
-| GET/POST | `/api/admin/students` | List/create students |
-| GET/PUT | `/api/admin/students/:id` | View/update official identity |
-| GET/POST | `/api/admin/academic-records` | List/create official records |
-| PUT/DELETE | `/api/admin/academic-records/:id` | Update/delete official record |
-| GET/POST | `/api/admin/assessments` | List/publish assessments |
-| GET/POST | `/api/admin/questions` | List/create official questions |
-| PUT/DELETE | `/api/admin/questions/:id` | Update/delete official question |
-| GET | `/api/admin/predictions` | Institution prediction summaries |
-| GET | `/api/admin/reports/download` | Authorized institution PDF |
-| GET | `/api/health` | API health |
+1. `class10marks`
+2. `class12marks`
+3. `sem1`
+4. `sem2`
+5. `sem3`
+6. `sem4`
+7. `sem5`
+8. `sem6`
+9. `sem7`
+10. `sem8`
+11. `techtest`
+12. `behavioraltest`
+13. `psycotest`
+14. `cgpa_std`
+15. `academic_slope`
+16. `schooling_avg`
+17. `tech_to_behavioral_ratio`
 
-**Deployment status:** source integrations and backend routes are provided, but no Flask service or PostgreSQL database is running in this frontend sandbox. The live end-to-end account flow cannot be verified without deploying those services. Preview mode does not contact or bypass real authentication.
+The backend validates the 13 raw values, derives the final four features, checks feature names/order and target classes, and stores successful predictions. The model supports probabilities, but they are uncalibrated. No genuine evaluation metrics are available, and none are displayed. The private model and dataset were not added to Git; retraining remains optional and is not part of setup.
 
-## Run the frontend
+When a training CSV includes `student_id`, the training code uses group-based train/validation/test splits and verifies group separation. Without IDs, it uses stratified row splits and records that student-level grouping was unavailable.
 
-1. Install dependencies with `npm install`.
-2. Run `npm run dev`.
-3. Build with `npm run build`.
+## Audit fixes
 
-Without `VITE_API_URL`, protected routes redirect to Login. Explicit sample previews are available at `/student/dashboard?preview=1` and `/admin/dashboard?preview=1`. Preview data is marked and stored only in session storage where applicable; it never feeds real ML predictions.
+- Cookie authentication previously exposed the access JWT in the JSON response while also setting an HttpOnly cookie. Cookie mode now returns user/CSRF data only; bearer mode still returns its access token.
+- Integer validation now rejects fractional numeric values instead of silently truncating them.
+- Generic assessment starts now reject assessments whose due date has passed.
+- Admin question creation now validates the text field and its maximum length.
+- PDF report text is escaped before it is parsed by ReportLab, so malformed user-provided markup cannot break report generation.
+- The admin assessment page now exposes the existing generic question CRUD APIs and clearly distinguishes that bank from the preserved imported suites.
+- The stale MySQL guide and optional integration test were updated to describe the current migration/import workflow rather than the retired schema.
 
-## Run the backend
+## Verification results
 
-1. Use Python 3.11+ and create a virtual environment.
-2. Install `backend/requirements.txt`.
-3. Set `DATABASE_URL`, a strong `JWT_SECRET_KEY`, and allowed `CORS_ORIGINS` in the backend environment. See `backend/.env.example`.
-4. Start PostgreSQL, for example with `docker compose up -d db` after setting `POSTGRES_PASSWORD`.
-5. Run `flask --app backend.wsgi db upgrade` after generating/reviewing the initial migration. The application can create tables for a fresh database, but production schema changes should use reviewed migrations.
-6. Start `python -m backend.app`.
-7. Set the frontend `VITE_API_URL=http://localhost:5000/api` and restart Vite.
-8. Create the first admin using a trusted database/bootstrap process, not a public registration role selector.
+Latest local checks:
 
-The backend defaults to bearer tokens retained in frontend memory. For stronger browser-session security, use `JWT_AUTH_MODE=cookie`, HTTPS, and the HttpOnly JWT cookie plus CSRF protection. The frontend supports both modes. Do not store passwords or JWTs in localStorage.
+- Backend: **30 passed, 1 skipped**. The skipped test is the opt-in MySQL integration test.
+- TypeScript: `npx tsc --noEmit` passed.
+- Production frontend build: `npm run build` passed.
+- Playwright: **4 passed**. It covers sample-preview routes/responsiveness, mocked authentication, and mocked generic question CRUD. It is not a full browser-to-live-Flask end-to-end run.
+- SQLite migration upgrade/downgrade/re-upgrade and integrity/foreign-key checks: passed on a temporary database.
+- The backend test suite exercises auth/roles, account isolation, academic records, assessments/scoring/privacy, prediction input/feature handling/history, and report/PDF endpoints with isolated SQLite data.
 
-## Train a real model
+## Remaining release limitations
 
-No dataset or trained model was supplied. Do not invent one.
+- The optional MySQL test and any live PostgreSQL deployment were not run in this audit.
+- Browser tests use preview/sample data and mocked API calls; end-to-end browser workflows against a running Flask server and the private local model were not executed as one integrated session.
+- The model has uncalibrated probabilities and no verified evaluation metrics.
+- The imported source question sets are not individually editable in the admin UI; only the separate generic question bank has question CRUD.
+- This is a local release candidate, not a production-ready deployment. Production still requires deployment-specific HTTPS/secure-cookie configuration, a managed database and backup plan, model/data provenance review, and operational security controls/monitoring.
 
-1. Prepare a consented real CSV with `previousMarks`, `currentMarks`, `sgpa`, `cgpa`, `attendance`, `studyHours`, `backlogs`, `assessmentScore`, and verified binary `next_semester_pass` labels.
-2. Include `student_id` to prevent student leakage across training/validation/test partitions.
-3. Run `python -m backend.train_model.py /path/to/real.csv artifacts/studentiq_model.joblib`.
-4. Set `MODEL_PATH` to that artifact and restart the backend.
-5. Inspect the actual held-out metrics and dataset provenance in the prediction module.
-
-The program refuses insufficient or invalid datasets. It does not manufacture synthetic students or fake metrics. Predictions concern the defined next-semester pass target; they are supportive estimates, not judgments of ability.
-
-## Test the complete flow
-
-### Automated frontend and API checks
-
-- `node tests/smoke.mjs` checks the landing page and its dashboard preview.
-- `node tests/responsive.mjs` checks the landing preview and account-screen widths.
-- `node tests/workspace.mjs` checks all student/admin preview routes, five screen widths, subject tabs, profile editing, study-session and portfolio CRUD, assessments, goals, report downloads, mobile drawer, and theme switching.
-- `PYTHONPATH=/path/to/backend/deps python -m pytest backend/tests -q` checks the Flask API in an isolated test database.
-- Start Vite with `VITE_API_URL=http://localhost:5000/api` on port 5174, then run `node tests/auth-flow.mjs`. It mocks the configured API to verify registration feedback, direct student/admin redirects, protected routes, and logout without contacting real services.
-
-### Manual end-to-end test with deployed services
-
-1. Register a new student and confirm the success message.
-2. Sign in and verify `/student/dashboard` opens directly.
-3. Confirm an empty workspace shows no invented academic data.
-4. As an authorized admin, create verified academic records and publish a question-backed assessment.
-5. As the student, refresh the dashboard and verify only that student's data appears.
-6. Edit permitted profile fields, log a study session, add a portfolio entry, and submit an assessment.
-7. Generate a prediction only after a real model is deployed; inspect metrics, history, and report PDFs.
-8. Sign in as admin and verify `/admin/dashboard`.
-9. Sign out and confirm protected routes redirect to Login.
-10. Repeat with an expired/invalid token and confirm the frontend clears the session.
-
-## Security and scope notes
-
-- Role checks use the active database account, not frontend role selection.
-- Student queries filter by authenticated user ID; ownership is checked on writes.
-- Official academic records are read-only for students.
-- Assessment scoring happens on the backend using the official answer key.
-- Passwords are hashed with scrypt; JWTs expire and logout records revocations.
-- Deployed HTTPS, secure cookies/CSRF, database backups, rate limiting, and administrator provisioning should be configured before public production use.
-- Psychometric scenarios are a reflection/self-assessment demonstration, not a clinically validated instrument or diagnosis. Preview response frequencies are not presented as clinical scores.
+See README.md for Ubuntu setup, environment variables, route overview, migrations, and commands.
