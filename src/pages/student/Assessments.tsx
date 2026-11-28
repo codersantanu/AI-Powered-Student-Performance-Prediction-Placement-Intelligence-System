@@ -14,8 +14,8 @@ type AssessmentKind = 'technical' | 'behavioural' | 'psychometric';
 
 const meta = {
   technical: { title: 'Technical Assessment', description: 'Evaluate your computer science knowledge using the institution question bank.', intro: 'Apply your technical knowledge', icon: Code2, snapshot: '20 technical questions', detail: 'Programming, DSA, DBMS, OS, Networks and Software Engineering', instructions: ['Read each MCQ and choose one option.', 'You may move between questions before submitting.', 'The official answer key and scoring configuration determine your score.', 'Your score and topic-wise performance are saved to your account.'] },
-  behavioural: { title: 'Behavioural Assessment', description: 'Reflect on workplace scenarios across communication, teamwork, leadership and related dimensions.', intro: 'Explore your workplace response tendencies', icon: Users, snapshot: '15 scenario questions', detail: 'Communication, teamwork, leadership, adaptability, accountability and more', instructions: ['Choose the response closest to how you would naturally act.', 'You may leave an item unanswered.', 'Results summarize the dimension mappings supplied with this assessment.', 'This is a self-reflection tool, not an objective measure of character or job suitability.'] },
-  psychometric: { title: 'Psychometric Assessment', description: 'Explore work preferences and situational responses through the supplied scenario question bank.', intro: 'Reflect on how you approach situations', icon: Brain, snapshot: '15 scenario questions', detail: 'Emotional response, priority management, social orientation, decision-making and autonomy', instructions: ['Choose the response closest to how you would naturally act.', 'You may leave an item unanswered.', 'Results summarize response tendencies across the supplied dimensions.', 'This is not a clinically validated psychological instrument or diagnosis.'] },
+  behavioural: { title: 'Behavioural Assessment', description: 'Reflect on workplace scenarios across communication, teamwork, leadership and related dimensions.', intro: 'Explore your workplace response tendencies', icon: Users, snapshot: '15 scenario questions', detail: 'Communication, teamwork, leadership, adaptability, accountability and more', instructions: ['Choose the response closest to how you would naturally act.', 'You may leave an item unanswered.', 'Results use the supplied option-to-dimension mappings when available.', 'This is a self-reflection tool, not an objective measure of character or job suitability.'] },
+  psychometric: { title: 'Psychometric Assessment', description: 'Explore work preferences and situational responses through the supplied scenario question bank.', intro: 'Reflect on how you approach situations', icon: Brain, snapshot: '15 scenario questions', detail: 'Emotional response, priority management, social orientation, decision-making and autonomy', instructions: ['Choose the response closest to how you would naturally act.', 'You may leave an item unanswered.', 'Results only include dimension scores when the source provides scoring mappings.', 'This is not a clinically validated psychological instrument or diagnosis.'] },
 };
 
 function getPreviewAssessments(kind: AssessmentKind): Assessment[] {
@@ -92,7 +92,7 @@ export default function Assessments({ kind = 'technical' }: { kind?: AssessmentK
       const assessmentId = id ?? bank.data?.[0]?.id;
       if (!assessmentId) {
         throw new Error(isPreview
-          ? 'This assessment has no sample preview. Connect the MySQL-backed Flask API to try the imported question set.'
+          ? 'This assessment has no sample preview. Connect the Flask API to try the preserved question bank.'
           : 'No published assessment is available yet. Ask an administrator to publish it.');
       }
       const next = isPreview ? previewStart(assessmentId) : await assessmentService.startSpecial(kind, assessmentId);
@@ -109,7 +109,7 @@ export default function Assessments({ kind = 'technical' }: { kind?: AssessmentK
   const reset = () => { setAttempt(null); setResult(null); setAnswers([]); setError(''); };
   const results = history.data || [];
   const scoreLabel = (item: AssessmentResult) => reflective
-    ? item.total + ' responses · ' + (item.dimensions?.length ?? item.categories.length) + ' dimensions'
+    ? item.total + ' responses · ' + ((item.dimensions?.length ?? item.categories.length) || 'no score map')
     : item.score == null ? 'Not scored' : item.score + '%';
 
   const renderResult = (item: AssessmentResult) => (
@@ -120,13 +120,15 @@ export default function Assessments({ kind = 'technical' }: { kind?: AssessmentK
       </div>
       <div className="statistics-grid statistics-grid--three">
         <div className="result-stat"><span>{reflective ? 'Responses in this assessment' : 'Score'}</span><strong>{reflective ? item.total : item.score == null ? '—' : item.score + '%'}</strong></div>
-        <div className="result-stat"><span>{reflective ? 'Dimensions explored' : 'Correct answers'}</span><strong>{reflective ? (item.dimensions?.length ?? item.categories.length) : item.correct + ' / ' + item.total}</strong></div>
+        <div className="result-stat"><span>{reflective ? 'Dimension scores' : 'Correct answers'}</span><strong>{reflective ? ((item.dimensions?.length ?? item.categories.length) || 'Not supplied') : item.correct + ' / ' + item.total}</strong></div>
         <div className="result-stat"><span>{reflective ? 'Assessment type' : 'Performance band'}</span><strong>{reflective ? 'Self-reflection' : item.performanceBand || 'Completed'}</strong></div>
       </div>
       <Card>
-        <div className="card-heading"><h2>{reflective ? 'Dimension Summary' : 'Technical Performance'}</h2><Badge tone="purple">Based on your responses</Badge></div>
+        <div className="card-heading"><h2>{reflective ? 'Response Summary' : 'Technical Performance'}</h2><Badge tone="purple">Based on your responses</Badge></div>
         {reflective
-          ? <div className="assessment-category-grid">{(item.dimensions || item.categories).map((dimension) => <ProgressBar key={dimension.name} label={dimension.name} value={dimension.score} />)}</div>
+          ? (item.dimensions || item.categories).length
+            ? <div className="assessment-category-grid">{(item.dimensions || item.categories).map((dimension) => <ProgressBar key={dimension.name} label={dimension.name} value={dimension.score} />)}</div>
+            : <p className="muted-note">The supplied source has no dimension scoring map. Your selected options and supplied interpretations are available below.</p>
           : <AssessmentScoreChart data={[{ name: 'Score', score: item.score || 0 }, { name: 'Remaining marks', score: Math.max(0, 100 - (item.score || 0)) }]} />}
         <p className="muted-note">{item.note || (reflective ? 'Dimension scores summarize the response mappings in the assessment database.' : 'Technical score is calculated with the imported answer key and scoring configuration.')}</p>
       </Card>
@@ -184,7 +186,7 @@ export default function Assessments({ kind = 'technical' }: { kind?: AssessmentK
           <span className="eyebrow">ASSESSMENT SNAPSHOT</span><h2>Practice with a purpose.</h2>
           <div><span className="overview-icon overview-icon--purple"><FileText size={21} /></span><div><strong>{details.snapshot}</strong><p>{details.detail}</p></div></div>
           <div><span className="overview-icon overview-icon--green"><Clock3 size={21} /></span><div><strong>Timed session</strong><p>Question navigation and saved attempts</p></div></div>
-          <div><span className="overview-icon overview-icon--peach"><Brain size={21} /></span><div><strong>Feedback to guide learning</strong><p>Technical explanations or mapped reflection dimensions</p></div></div>
+          <div><span className="overview-icon overview-icon--peach"><Brain size={21} /></span><div><strong>Feedback to guide learning</strong><p>Answer explanations or reflection scores when supplied with the source bank</p></div></div>
         </Card>
       </div>
       {bank.data?.length ? <Card className="published-assessments">
@@ -196,7 +198,7 @@ export default function Assessments({ kind = 'technical' }: { kind?: AssessmentK
           <button type="button" className="button button--secondary button--small" disabled={starting} onClick={() => void start(assessment.id)}>{starting ? 'Preparing…' : 'Start'} <ArrowRight size={14} /></button>
         </div>)}
       </Card> : <p className="assessment-preview-note">{isPreview
-        ? 'This assessment type has no sample preview. Connect the MySQL-backed API to load the imported assessment SQL data.'
+        ? 'This assessment type has no sample preview. Connect the Flask API to load the preserved question bank.'
         : 'No published assessment is available yet. An administrator can publish the imported assessment from the admin dashboard.'}</p>}
       <Card>
         <div className="card-heading"><div><h2>Previous Assessments</h2><p>Your own attempts and feedback</p></div><Badge>{results.length} attempts</Badge></div>

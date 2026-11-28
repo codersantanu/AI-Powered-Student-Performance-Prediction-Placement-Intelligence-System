@@ -2,16 +2,18 @@ from datetime import datetime, timezone
 from io import BytesIO
 from flask import Blueprint, jsonify, request, send_file
 from sqlalchemy import select
+from sqlalchemy.orm import joinedload
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 from reportlab.lib.colors import HexColor
 from reportlab.platypus import Paragraph
 from reportlab.lib.styles import getSampleStyleSheet
 from .extensions import db
+from .assessment_models import SpecialAssessmentAttempt
 from .models import AcademicRecord, AssessmentAttempt, Prediction, Report, SkillEntry, StudyGoal, StudySession, User
 from .validation import ApiError, admin_required, student_required
 from .ml import model_info
-from .assessment_results import result_data_public
+from .assessment_results import result_public, special_result_public
 
 reports_bp = Blueprint('reports', __name__)
 CATALOG = [
@@ -34,6 +36,19 @@ def semester_filter(query, semester):
 def report_data(user, key, semester):
     records = list(db.session.scalars(semester_filter(select(AcademicRecord).filter_by(student_id=user.id).order_by(AcademicRecord.id), semester)).all())
     attempts = db.session.scalars(select(AssessmentAttempt).filter(AssessmentAttempt.student_id == user.id, AssessmentAttempt.submitted_at.isnot(None))).all()
+    special_attempts = db.session.scalars(
+        select(SpecialAssessmentAttempt)
+        .options(
+            joinedload(SpecialAssessmentAttempt.assessment),
+            joinedload(SpecialAssessmentAttempt.result),
+        )
+        .where(
+            SpecialAssessmentAttempt.student_profile_id == user.profile.id,
+            SpecialAssessmentAttempt.submitted_at.is_not(None),
+        )
+    ).all()
+    assessment_results = [result_public(attempt) for attempt in attempts]
+    assessment_results.extend(special_result_public(attempt) for attempt in special_attempts)
     predictions = list(db.session.scalars(select(Prediction).filter_by(student_id=user.id).order_by(Prediction.created_at.desc())).all())
     record_rows = lambda: [{'semester': r.semester, 'academicYear': r.academic_year, 'SGPA': r.sgpa, 'attendance': r.attendance, 'classesAttended': r.classes_attended, 'totalClasses': r.total_classes, 'activeBacklogs': r.active_backlogs, 'clearedBacklogs': r.cleared_backlogs, 'subjects': r.subjects} for r in records]
     if key == 'academic':
@@ -46,7 +61,16 @@ def report_data(user, key, semester):
         sessions = list(db.session.scalars(select(StudySession).filter_by(student_id=user.id).order_by(StudySession.date)).all())
         return {'sessions': [{'subject': s.subject, 'date': s.date, 'hours': s.duration, 'notes': s.notes} for s in sessions], 'totalHours': sum(s.duration for s in sessions)}
     if key in ['psychometric', 'technical']:
-        return {'results': [{'title': a.assessment.title, 'date': a.submitted_at.isoformat(), **result_data_public(a.result)} for a in attempts if (a.assessment.category == 'Psychometric') == (key == 'psychometric')]}
+        return {
+            'results': [
+                result for result in assessment_results
+                if (
+                    result.get('category') == 'Psychometric'
+                    if key == 'psychometric'
+                    else result.get('category') not in {'Psychometric', 'Behavioural'}
+                )
+            ]
+        }
     if key == 'prediction':
         if not model_info()['available']:
             raise ApiError('A trained model is not connected. Prediction reports are not available yet.', 404)
@@ -55,7 +79,7 @@ def report_data(user, key, semester):
         sessions = list(db.session.scalars(select(StudySession).filter_by(student_id=user.id)).all())
         skills = list(db.session.scalars(select(SkillEntry).filter_by(student_id=user.id)).all())
         goals = list(db.session.scalars(select(StudyGoal).filter_by(student_id=user.id)).all())
-        return {'student': user.profile.public(), 'latestRecords': record_rows()[-1:], 'studyHours': sum(s.duration for s in sessions), 'assessments': [{'title': a.assessment.title, 'date': a.submitted_at.isoformat(), **result_data_public(a.result)} for a in attempts], 'skills': [{'title': s.title, 'category': s.category, 'level': s.level} for s in skills], 'goals': [{'title': g.title, 'target': g.target, 'completed': g.completed} for g in goals]}
+        return {'student': user.profile.public(), 'latestRecords': record_rows()[-1:], 'studyHours': sum(s.duration for s in sessions), 'assessments': assessment_results, 'skills': [{'title': s.title, 'category': s.category, 'level': s.level} for s in skills], 'goals': [{'title': g.title, 'target': g.target, 'completed': g.completed} for g in goals]}
     raise ApiError('Report category not found.', 404)
 
 

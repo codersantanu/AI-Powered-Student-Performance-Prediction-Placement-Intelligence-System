@@ -41,6 +41,18 @@ def result_public(attempt):
     return {'id': attempt.id, 'assessmentId': attempt.assessment_id, 'title': assessment.title, 'category': assessment.category, 'date': attempt.submitted_at.isoformat() if attempt.submitted_at else None, **result}
 
 
+def special_result_public(attempt):
+    result = result_data_public(attempt.result.result_json if attempt.result else {})
+    return {
+        'id': attempt.id,
+        'assessmentId': attempt.assessment_id,
+        'title': attempt.assessment.title,
+        'category': attempt.assessment.kind.capitalize(),
+        'date': attempt.submitted_at.isoformat() if attempt.submitted_at else None,
+        **result,
+    }
+
+
 def score_attempt(attempt, questions):
     answers = attempt.answers
     psychometric = questions[0].category == 'Psychometric' if questions else False

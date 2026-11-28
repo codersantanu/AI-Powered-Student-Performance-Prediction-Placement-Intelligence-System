@@ -5,7 +5,7 @@ const features = [
   { icon: Clock3, title: 'Study Behaviour Tracking', description: 'Monitor daily study hours, subject-wise time distribution and study consistency.' },
   { icon: Brain, title: 'Psychometric Assessment', description: 'Evaluate communication, teamwork, problem-solving and decision-making skills through scenario-based assessments.' },
   { icon: Code2, title: 'Technical Assessment', description: 'Evaluate your technical knowledge through subject-based tests with different difficulty levels.' },
-  { icon: Network, title: 'ML-Based Performance Prediction', description: 'Use Machine Learning models such as Decision Tree and Random Forest to estimate future academic performance.' },
+  { icon: Network, title: 'ML-Based Placement Prediction', description: 'Explore a placement estimate using your institution’s connected model and verified academic inputs.' },
   { icon: TrendingUp, title: 'Personalized Improvement Recommendations', description: 'Identify weak subjects and receive recommendations to improve your academic performance.' },
 ];
 

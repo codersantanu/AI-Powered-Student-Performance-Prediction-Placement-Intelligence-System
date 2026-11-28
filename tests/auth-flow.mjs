@@ -47,8 +47,8 @@ test('mocked authentication and server-role-based redirects', async () => {
     await expect(page).toHaveURL(`${baseUrl}/student/dashboard`);
     await expect(page.locator('.workspace-content h1')).toContainText('A little progress, every day');
     await page.locator('.sidebar-nav').getByRole('link', { name: 'Performance Prediction', exact: true }).click();
-    await expect(page.locator('.workspace-content h1')).toContainText('Performance Prediction');
-    await expect(page.getByRole('heading', { name: /model integration is being verified/i })).toBeVisible();
+    await expect(page.locator('.workspace-content h1')).toContainText('Placement Prediction');
+    await expect(page.getByRole('heading', { name: 'Academic Inputs', exact: true })).toBeVisible();
     expect(errors).toEqual([]);
     await expect(page.locator('.site-header')).toHaveCount(0);
   await expect(page.locator('.preview-banner')).not.toBeVisible();

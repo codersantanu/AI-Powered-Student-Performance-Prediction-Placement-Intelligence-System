@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { isBackendConfigured } from '../services/api';
 import { Landing, AuthPage, NotFound } from '../pages/Landing';
 import Navbar from '../components/Navbar';
 import DashboardLayout from '../components/dashboard/DashboardLayout';
@@ -25,7 +24,7 @@ function Protected({ role, children }: { role: 'student' | 'admin'; children: Re
   const { user, loading, isPreview } = useAuth(); const location = useLocation();
   if (loading) return <div className="workspace-loading"><LoadingState label="Restoring your secure session…" /></div>;
   if (!user) {
-    if (isPreview && !isBackendConfigured) return <DashboardLayout>{children}</DashboardLayout>;
+    if (isPreview) return <DashboardLayout>{children}</DashboardLayout>;
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
   if (user.role !== role) return <Navigate to={user.role === 'admin' ? '/admin/dashboard' : '/student/dashboard'} replace />;

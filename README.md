@@ -1,127 +1,134 @@
 # StudentIQ
 
-A student academic analytics and placement-readiness application built with React, TypeScript, Vite, Tailwind CSS and a Flask API.
+StudentIQ is a React/TypeScript student workspace backed by a Flask API, SQLAlchemy, SQLite for local development, and optional scikit-learn placement predictions.
 
-## Architecture: local MySQL on Ubuntu
+## Ubuntu/Linux quick start
 
-This project follows the local client/server layout:
+Requirements:
 
-```text
-Browser (React/Vite :5173)
-        |
-        | HTTP / JSON
-        v
-Flask API (:5000)
-        |
-        | MySQL protocol / TCP
-        v
-MySQL Server (mysqld :3306)
-        |
-        v
-MySQL data directory (Ubuntu default: /var/lib/mysql/)
-```
+- Python 3.11–3.14 (Python 3.12 recommended; scikit-learn is pinned for the supplied artifact)
+- Node.js 20.19+ or 22.12+, npm
+- Python `venv` support
 
-- MySQL Workbench is the database client. It is not the database server.
-- MySQL Server runs as the Ubuntu `mysql.service` background service.
-- Flask connects to `127.0.0.1:3306` using PyMySQL.
-- React never connects directly to MySQL; browser clients must only call the Flask API.
-- The database engine manages its storage files under its configured data directory. Do not edit files in `/var/lib/mysql/` manually.
-
-## One-command Ubuntu setup (recommended)
-
-From the repository root on Ubuntu, run:
+From the project root:
 
 ```bash
 bash scripts/setup_ubuntu.sh
-```
-
-The setup script installs/starts MySQL Server if needed, creates the separate `studentiq_app` database and a dedicated application account, generates local secrets, creates a Python virtual environment, installs backend/frontend dependencies, applies the reviewed Flask-Migrate schema, and imports all three safe assessment SQL files. It then offers to create your first administrator account.
-
-The script is designed for a fresh local StudentIQ setup. It backs up an existing `backend/.env` before writing a new one and refuses an unversioned StudentIQ schema before changing database credentials. It does **not** drop the database or its tables. The assessment imports use `CREATE TABLE IF NOT EXISTS` and `INSERT IGNORE` to preserve existing rows. The legacy `Student_Performance_Prediction` database is not used or modified by this setup.
-
-### Database migrations
-
-The Flask application does not create or alter production tables at startup. Apply schema changes explicitly with `flask --app backend.app db upgrade`; migration files live in `migrations/`. Assessment question-bank tables are imported separately from `database/mysql/` after the base migration.
-
-Do not run `db upgrade`, `db stamp`, or any migration against the legacy `Student_Performance_Prediction` database without explicit approval. Its `users.user_id` and `student_profiles.profile_id` schema is not the schema in the current migration. Use `studentiq_app` for the application; keep the legacy database unchanged until a separately reviewed data-transfer plan is approved.
-
-Start both development servers:
-
-```bash
 bash scripts/start_dev.sh
 ```
 
-Open `http://127.0.0.1:5173`. Flask health is available at `http://127.0.0.1:5000/api/health`. To stop the services, press Ctrl+C in that terminal.
+Open `http://127.0.0.1:5173`. The Flask API is at `http://127.0.0.1:5000/api`, and its health endpoint is `http://127.0.0.1:5000/api/health`. The setup script preserves an existing private `backend/.env`; it creates one with a fresh local key only when absent.
 
-### MySQL Workbench connection
+To run the services separately:
+
+```bash
+DATABASE_URL=sqlite:///studentiq_local.db JWT_AUTH_MODE=cookie JWT_COOKIE_SECURE=false \
+  .venv/bin/python -m backend.app
+```
+
+```bash
+VITE_API_URL=http://127.0.0.1:5000/api VITE_AUTH_MODE=cookie \
+  npm run dev -- --host 127.0.0.1
+```
+
+The SQLite database is stored at `instance/studentiq_local.db` and is ignored by Git. Any older `instance/studentiq.db` is left untouched. Schema changes are applied with migrations:
+
+```bash
+DATABASE_URL=sqlite:///studentiq_local.db JWT_AUTH_MODE=cookie JWT_COOKIE_SECURE=false \
+  .venv/bin/flask --app backend.app db upgrade
+```
+
+### Environment and authentication
+
+Copy `backend/.env.example` to `backend/.env` if needed. Set `JWT_SECRET_KEY` to a random secret of at least 32 characters (for example, generate one with `python -c "import secrets; print(secrets.token_hex(48))"`). The Flask app loads this file. Local development uses:
 
 ```text
-Connection method: Standard TCP/IP
-Hostname:          127.0.0.1
-Port:              3306
-Username:          studentiq_app
+DATABASE_URL=sqlite:///studentiq_local.db
+JWT_AUTH_MODE=cookie
+JWT_COOKIE_SECURE=false
 ```
 
-Use the generated password stored in the private `backend/.env` file. Do not commit that file or share its contents. Workbench is only the database client; MySQL Server continues running as Ubuntu's `mysql.service`.
+Keep `VITE_AUTH_MODE` in the frontend environment aligned with `JWT_AUTH_MODE`. Cookie auth uses HttpOnly cookies and CSRF protection. Set `JWT_COOKIE_SECURE=true` only when serving over HTTPS. Bearer mode remains available for clients that explicitly need it.
 
-## Useful MySQL checks
+### Administrator account
+
+Create an administrator from a trusted terminal; public registration creates student accounts only:
 
 ```bash
-sudo systemctl status mysql
-sudo systemctl start mysql
-sudo systemctl restart mysql
-sudo ss -ltnp | grep 3306
+DATABASE_URL=sqlite:///studentiq_local.db JWT_AUTH_MODE=cookie JWT_COOKIE_SECURE=false \
+  .venv/bin/flask --app backend.app create-admin
 ```
 
-In Workbench or the MySQL CLI:
+Use the interactive prompts and a unique password of at least 12 characters.
 
-```sql
-SHOW DATABASES;
-USE studentiq_app;
-SHOW TABLES;
-SELECT COUNT(*) FROM users;
+## Machine-learning model and dataset
+
+The local dataset candidate `student_marks_dataset-v3.csv` has 15,000 rows, 13 numeric academic input columns, and the verified binary target `placed` (`0` = Not Placed, `1` = Placed). The inspected file has no missing cells and no `student_id` column. Its rows were not printed or copied into this repository.
+
+The corresponding notebook documents these four engineered features, in addition to the 13 raw inputs:
+
+- `cgpa_std`: sample standard deviation of `sem1` through `sem8`
+- `academic_slope`: linear trend across semesters 1–8
+- `schooling_avg`: mean of `class10marks` and `class12marks`
+- `tech_to_behavioral_ratio`: `techtest / (behavioraltest + 1e-5)`
+
+The trusted local model is configured in the private `backend/.env`; its file remains outside Git. Pickle/joblib files can execute code when loaded, so only point `MODEL_PATH` at an artifact you trust. The configured estimator was runtime-checked against the exact feature contract and produced an inference for a synthetic smoke-test input:
+
+```text
+MODEL_PATH=/home/your-user/Downloads/model(1).pkl
 ```
 
-The native Ubuntu data directory is commonly `/var/lib/mysql/`; use SQL or Workbench to work with data, not direct file edits.
+The adapter verifies the estimator's exact 17-feature order, binary classes, and `placed` target before enabling predictions. The connected `RandomForestClassifier` supports class probabilities, but they are uncalibrated; raw model files do not provide verified evaluation metrics, so the UI shows no metrics. The discovered dataset, notebook, and model remain outside Git.
 
-## Frontend commands
+Optional retraining is explicit and uses only a user-provided CSV with the above columns and verified `placed` labels:
 
 ```bash
-npm install
-npm run dev
+.venv/bin/python -m backend.train_model /path/to/student_marks_dataset-v3.csv \
+  /path/to/private/studentiq-placement.joblib
+```
+
+When `student_id` is present, training, validation, and test partitions are split by student group and checked for overlap. Without it, the script uses stratified row splits and records that no student-level grouping was possible. Training is not run automatically.
+
+## Application workflows
+
+The existing application includes student registration/login, profile and academic records, role-protected admin endpoints, student-specific dashboards and history, reports/PDF downloads, recommendations based on saved academic information, and assessment APIs. Protected records are scoped to the signed-in account; assessment answer keys remain server-side.
+
+SQLite is the default local database. PostgreSQL URLs are supported when configured with the `psycopg` driver. The existing MySQL SQL scripts are retained for legacy compatibility and are not run by the SQLite setup.
+
+### Imported assessment banks
+
+The technical, behavioural, and psychometric assessment pages use portable SQLAlchemy tables in SQLite (and PostgreSQL). The Ubuntu setup applies their Alembic migration and imports the original question-bank INSERT data. To run these steps separately:
+
+```bash
+DATABASE_URL=sqlite:///studentiq_local.db .venv/bin/flask --app backend.app db upgrade
+DATABASE_URL=sqlite:///studentiq_local.db .venv/bin/flask --app backend.app import-assessment-banks
+```
+
+The import command is idempotent and does not execute the archived MySQL scripts; it parses only their literal assessment INSERT rows. The original destructive SQL files remain untouched. Imported banks contain 20 technical questions, 15 behavioural questions, and 15 psychometric questions. Technical answer keys and scoring rules, behavioural option interpretations and 140 dimension mappings, and psychometric option interpretations are retained. The archived psychometric source has no option-to-dimension scoring mappings, so the app stores those responses for reflection and does not invent dimension scores.
+
+An administrator signs in and publishes the imported suites from **Assessment Publishing**. Students see only published assessments. Scores are computed on the server; question keys and technical explanations are not returned to student clients. Submitted results are included in student dashboards, assessment history, and relevant reports.
+
+To roll back the assessment schema, first stop the app and back up the SQLite database. Downgrading removes the assessment banks, attempts, responses, and results; restore the backup to recover them:
+
+```bash
+cp instance/studentiq_local.db instance/studentiq_local.db.before-assessment-rollback
+DATABASE_URL=sqlite:///studentiq_local.db .venv/bin/flask --app backend.app db downgrade 53dc7fa208d7
+```
+
+To reinstall, run the SQLite `flask db upgrade` and `flask import-assessment-banks` commands above again. The original source question banks are required for importing.
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest backend/tests -q
 npx tsc --noEmit
 npm run build
-npm run preview
+npx playwright install chromium   # one-time, if Chromium is not installed
+npx playwright test
 ```
 
-Preview routes are explicitly sample-only: `/student/dashboard?preview=1` and `/admin/dashboard?preview=1`. Preview data is not real student data and must not be used as model input.
+MySQL integration tests are optional and require a separately provisioned isolated test database. Do not point them at a personal or production database.
 
-## Backend and tests
+## Privacy and production
 
-- Backend dependencies: `backend/requirements.txt`
-- Environment template: `backend/.env.example`
-- API entry point: `backend.app`
-- Run tests: `python -m pytest backend/tests -q` (the test fixture uses isolated SQLite; production uses MySQL)
-- API health: `GET /api/health`
-
-## ML model integration status
-
-A candidate Random Forest pickle was supplied separately. Its serialized metadata indicates a scikit-learn 1.6.1 model with 17 named features. The project dependency is pinned to scikit-learn 1.6.1, but the pickle has not yet been executed or verified. Do not load pickle files from an untrusted source: unpickling can execute code.
-
-The existing prediction API uses a different eight-feature contract. Four features in the supplied model are engineered values, and the original training notebook/script is needed to reproduce their formulas exactly. Until that feature engineering and target-label meaning are confirmed, the API must not generate a prediction by guessing formulas or reporting invented model metrics.
-
-## Three integrated assessment types
-
-The specialised assessment API and frontend routes are included for all three supplied question banks:
-
-- Technical: 20 MCQs with the uploaded answer key, negative marking, performance bands and category-wise results.
-- Behavioural: 15 scenarios, 8 dimensions, option interpretations and dimension score summaries.
-- Psychometric: 15 scenarios, 5 dimensions, option interpretations and dimension score summaries.
-
-Students use the three separate assessment pages. Administrators can publish/unpublish imported suites from Admin → Assessments. Correct-answer keys and dimension mappings are kept server-side and are not sent before a student submits. Behavioural and psychometric results are reflective summaries, not clinically validated tests or diagnoses.
-
-The SQL suites must be imported after the Flask base migration is applied. The quick-start script performs this in the correct order.
-
-## Production checklist
-
-Before exposing the site publicly: use HTTPS, secure JWT cookies/CSRF where appropriate, a non-root MySQL application user, secrets stored outside source control, backups, database migrations, rate limiting, and verified model evaluation. Behavioural/psychometric results are reflective assessments, not clinical diagnoses.
+`.env` files, local SQLite databases, CSV datasets, and pickle/joblib artifacts are excluded from Git. Never commit student records, model files, credentials, or real data. Before production, use HTTPS with secure cookies, a strong secret, a managed PostgreSQL database, backups, and a reviewed model/data provenance process.

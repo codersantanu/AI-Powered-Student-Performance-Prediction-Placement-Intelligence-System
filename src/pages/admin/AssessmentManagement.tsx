@@ -34,22 +34,25 @@ export default function AssessmentManagement() {
     <>
       <PageHeading
         title="Imported Assessment Suites"
-        description="Publish or hide the MySQL-backed assessments students can take."
+        description="Review the preserved assessment banks and control student access."
       />
       <Card>
         <div className="card-heading">
           <div>
             <h2>Assessment visibility</h2>
-            <p>Question content, answer keys, and dimension mappings remain in the imported MySQL banks.</p>
+            <p>Original questions and scoring data are stored in the local assessment database. Psychometric dimension scores are unavailable when source mappings are missing.</p>
           </div>
-          <Badge tone="purple"><Database size={13} />MySQL question banks</Badge>
+          <Badge tone="purple"><Database size={13} />SQLite assessment banks</Badge>
         </div>
         {imported.loading ? <LoadingState /> : imported.error ? <ErrorState message={imported.error} /> : imported.data?.length ? (
-          <DataTable columns={['Assessment', 'Type', 'Visibility', 'Student access']} empty={false}>
+          <DataTable columns={['Assessment', 'Type', 'Questions', 'Submissions', 'Scoring', 'Visibility', 'Student access']} empty={false}>
             {imported.data.map((item) => (
               <tr key={`${item.kind}:${item.id}`}>
                 <td><strong>{item.title}</strong></td>
                 <td>{item.kind}</td>
+                <td>{item.questionCount ?? '—'}</td>
+                <td>{item.attemptCount ?? 0}</td>
+                <td><Badge tone={item.scoringAvailable ? 'green' : 'neutral'}>{item.scoringAvailable ? 'Scored' : item.reflectionOnly ? 'Reflection only' : 'Not configured'}</Badge></td>
                 <td><Badge tone={item.published ? 'green' : 'neutral'}>{item.published ? 'Published' : 'Draft'}</Badge></td>
                 <td>
                   <button
@@ -65,7 +68,7 @@ export default function AssessmentManagement() {
             ))}
           </DataTable>
         ) : (
-          <p className="muted-note">No imported assessments found. Connect the Flask API and import the three assessment SQL files.</p>
+          <p className="muted-note">No assessment banks are installed. Run the database migration and the assessment-bank import command.</p>
         )}
         <FormError message={error} />
       </Card>

@@ -7,7 +7,7 @@ test('student and admin workspace interactions and responsive layouts', async ()
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  const routes = ['dashboard', 'profile', 'academic-performance', 'study-behaviour', 'psychometric-assessment', 'technical-assessment', 'skills-experience', 'performance-prediction', 'improvement-recommendations', 'reports'];
+  const routes = ['dashboard', 'profile', 'academic-performance', 'study-behaviour', 'psychometric-assessment', 'technical-assessment', 'behavioural-assessment', 'skills-experience', 'performance-prediction', 'improvement-recommendations', 'reports'];
   try {
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
     await page.goto(`${baseUrl}/student/dashboard`, { waitUntil: 'networkidle' });
@@ -59,7 +59,7 @@ test('student and admin workspace interactions and responsive layouts', async ()
     await page.locator('.published-assessments').getByRole('button', { name: 'Start', exact: true }).first().click();
     await expect(page.locator('.answer-option')).toHaveCount(4);
     await page.locator('.sidebar-nav').getByRole('link', { name: 'Performance Prediction', exact: true }).click();
-    await expect(page.getByRole('heading', { name: /model integration is being verified/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /connect your existing placement model/i })).toBeVisible();
     await page.locator('.sidebar-nav').getByRole('link', { name: 'Improvement Recommendations', exact: true }).click();
     await page.getByRole('button', { name: 'Set a Study Goal', exact: true }).click();
     await page.getByLabel('Goal title').fill('Read documentation');
@@ -103,7 +103,8 @@ test('student and admin workspace interactions and responsive layouts', async ()
     }
     await page.goto(`${baseUrl}/admin/assessments?preview=1`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.workspace-content h1')).toHaveText('Imported Assessment Suites');
-    await expect(page.getByText('No imported assessments found.', { exact: false })).toBeVisible();
+    await expect(page.getByText('SQLite assessment banks', { exact: false })).toBeVisible();
+    await expect(page.getByText(/Psychometric dimension scores are unavailable when source mappings are missing/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Publish Assessment', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Add Question', exact: true })).toHaveCount(0);
     await page.setViewportSize({ width: 390, height: 844 });

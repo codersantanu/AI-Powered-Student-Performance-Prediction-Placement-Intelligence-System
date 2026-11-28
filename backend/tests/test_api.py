@@ -41,6 +41,12 @@ def auth_header(response):
     return {'Authorization': f"Bearer {response.get_json()['access_token']}"}
 
 
+def test_health_confirms_database_connection(client):
+    response = client.get('/api/health')
+    assert response.status_code == 200
+    assert response.get_json() == {'status': 'ok', 'service': 'StudentIQ API', 'database': 'ok'}
+
+
 def make_admin(app):
     from backend.models import User
     user = User(name='Administrator', email='admin@example.com', role='admin')
@@ -55,6 +61,7 @@ def test_registration_login_and_session(client):
     response = login(client)
     assert response.status_code == 200
     assert response.get_json()['user']['role'] == 'student'
+    assert client.get('/api/auth/session').status_code == 200
     headers = auth_header(response)
     assert client.get('/api/auth/me', headers=headers).get_json()['user']['email'] == 'student@example.com'
     assert client.get('/api/auth/session', headers=headers).status_code == 200
@@ -165,10 +172,81 @@ def test_prediction_unavailable_without_model(client, monkeypatch):
     backend.ml._model = None
     register(client)
     headers = auth_header(login(client))
-    response = client.post('/api/predictions/generate', headers=headers, json={'target': 'next_semester', 'inputs': {'previousMarks': 80, 'currentMarks': 80, 'sgpa': 8, 'cgpa': 8, 'attendance': 90, 'studyHours': 3, 'backlogs': 0, 'assessmentScore': 80}})
+    response = client.post('/api/predictions/generate', headers=headers, json={'target': 'placed', 'inputs': placement_inputs()})
     assert response.status_code == 503
     assert 'not connected' in response.get_json()['message']
     assert client.get('/api/predictions/model-metrics').get_json()['available'] is False
+
+
+def placement_inputs():
+    return {
+        'class10marks': 80,
+        'class12marks': 85,
+        **{f'sem{i}': 70 + i for i in range(1, 9)},
+        'techtest': 78,
+        'behavioraltest': 82,
+        'psycotest': 76,
+    }
+
+
+def test_placement_prediction_uses_verified_features_and_persists_history(client, monkeypatch):
+    import backend.ml as ml
+
+    class TestPlacementModel:
+        classes_ = [0, 1]
+
+        def predict(self, frame):
+            assert list(frame.columns) == ml.FEATURE_NAMES
+            return [1]
+
+        def predict_proba(self, frame):
+            return [[0.2, 0.8]]
+
+    monkeypatch.setattr(ml, 'load_model', lambda: {
+        'model': TestPlacementModel(),
+        'feature_names': ml.FEATURE_NAMES,
+        'target': 'placed',
+        'selectedModel': 'TestPlacementModel',
+        'metrics': None,
+        'dataset': None,
+        'version': 'test-version',
+        'calibrated': False,
+        'trainedAt': '',
+    })
+    register(client)
+    headers = auth_header(login(client))
+
+    response = client.post(
+        '/api/predictions/generate',
+        headers=headers,
+        json={'target': 'placed', 'inputs': placement_inputs()},
+    )
+    assert response.status_code == 201
+    result = response.get_json()
+    assert result['outcome'] == 'Placed'
+    assert result['placementProbability'] == 0.8
+    assert result['nonPlacementProbability'] == 0.2
+    assert result['probabilitiesCalibrated'] is False
+    assert client.get('/api/predictions/history', headers=headers).get_json()[0]['id'] == result['id']
+
+
+def test_placement_prediction_rejects_mismatched_target_and_input_contract(client):
+    register(client)
+    headers = auth_header(login(client))
+    wrong_target = client.post(
+        '/api/predictions/generate',
+        headers=headers,
+        json={'target': 'next_semester', 'inputs': placement_inputs()},
+    )
+    assert wrong_target.status_code == 400
+    missing_input = placement_inputs()
+    missing_input.pop('sem8')
+    invalid = client.post(
+        '/api/predictions/generate',
+        headers=headers,
+        json={'target': 'placed', 'inputs': missing_input},
+    )
+    assert invalid.status_code == 400
 
 
 def test_reports_use_real_records(client):

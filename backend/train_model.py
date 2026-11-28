@@ -1,89 +1,193 @@
-"""Train on a real, consented CSV dataset. No synthetic student records are supplied.
+"""Optionally train a placement model from a verified, user-provided CSV.
 
-Required target: next_semester_pass, binary 0/1, defined by the institution's verified
-outcomes. This program does not relabel arbitrary continuous marks as pass/fail.
-Use student_id for grouped splitting to prevent the same student appearing in
-training and test partitions. All imputation and scaling is inside the pipeline.
+The CSV must contain the 13 placement inputs and the verified binary `placed`
+label. If `student_id` exists, all partitions are made by student group.
 """
 import argparse
 import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+
 import joblib
+import numpy as np
 import pandas as pd
-from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, precision_score, recall_score, f1_score
+from sklearn.metrics import (
+    accuracy_score,
+    classification_report,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+)
 from sklearn.model_selection import GroupShuffleSplit, train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.ensemble import RandomForestClassifier
 
-FEATURES = ['previousMarks', 'currentMarks', 'sgpa', 'cgpa', 'attendance', 'studyHours', 'backlogs', 'assessmentScore']
+from .ml import FEATURE_NAMES, RAW_FEATURES, TARGET
+
+
+def engineer_features(frame):
+    result = frame.copy()
+    semesters = result[[f'sem{i}' for i in range(1, 9)]]
+    x_values = np.arange(1, 9, dtype=float)
+    centered_x = x_values - x_values.mean()
+    denominator = float((centered_x ** 2).sum())
+
+    def slope(row):
+        values = row.to_numpy(dtype=float)
+        if not np.isfinite(values).all():
+            return np.nan
+        return float(centered_x @ (values - values.mean()) / denominator)
+
+    result['cgpa_std'] = semesters.std(axis=1, ddof=1)
+    result['academic_slope'] = semesters.apply(slope, axis=1)
+    result['schooling_avg'] = (result['class10marks'] + result['class12marks']) / 2
+    result['tech_to_behavioral_ratio'] = result['techtest'] / (result['behavioraltest'] + 1e-5)
+    return result
+
+
+def split_dataset(frame):
+    groups = frame['student_id'] if 'student_id' in frame.columns else None
+    if groups is None:
+        train_validation, test = train_test_split(
+            frame, test_size=0.2, random_state=42, stratify=frame[TARGET],
+        )
+        train, validation = train_test_split(
+            train_validation, test_size=0.25, random_state=42,
+            stratify=train_validation[TARGET],
+        )
+    else:
+        if groups.isna().any() or groups.astype(str).str.strip().eq('').any():
+            raise SystemExit('student_id must be present for every row when group splitting is enabled.')
+        if groups.nunique() < 5:
+            raise SystemExit('At least five distinct student_id groups are required for grouped splits.')
+
+        outer = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
+        train_validation_index, test_index = next(outer.split(frame, groups=groups))
+        train_validation = frame.iloc[train_validation_index]
+        test = frame.iloc[test_index]
+
+        inner = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=43)
+        train_index, validation_index = next(inner.split(
+            train_validation,
+            groups=train_validation['student_id'],
+        ))
+        train = train_validation.iloc[train_index]
+        validation = train_validation.iloc[validation_index]
+
+        partitions = [set(part['student_id']) for part in (train, validation, test)]
+        if any(partitions[i] & partitions[j] for i in range(3) for j in range(i + 1, 3)):
+            raise SystemExit('Student leakage detected across training, validation and test partitions.')
+
+    for name, partition in (('training', train), ('validation', validation), ('test', test)):
+        if set(partition[TARGET]) != {0, 1}:
+            raise SystemExit(f'The {name} partition must contain both verified placement classes.')
+    return train, validation, test
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('csv', type=Path, help='Real dataset CSV path')
-    parser.add_argument('output', type=Path, help='Output joblib artifact path')
+    parser.add_argument('csv', type=Path, help='Verified placement dataset CSV path')
+    parser.add_argument('output', type=Path, help='Output model artifact path')
     args = parser.parse_args()
+
     frame = pd.read_csv(args.csv)
-    required = FEATURES + ['next_semester_pass'] + (['student_id'] if 'student_id' in frame.columns else [])
-    missing = [key for key in required if key not in frame.columns]
+    required = RAW_FEATURES + [TARGET]
+    missing = [column for column in required if column not in frame.columns]
     if missing:
-        raise SystemExit(f'Missing columns: {missing}')
-    if frame['next_semester_pass'].isna().any() or set(frame['next_semester_pass'].unique()).difference({0, 1}):
-        raise SystemExit('next_semester_pass must contain only verified binary outcomes 0 and 1, with no missing labels.')
-    if len(frame) < 20 or frame['next_semester_pass'].nunique() != 2:
-        raise SystemExit('At least 20 labeled examples from both outcome classes are required. No model will be fabricated.')
-    groups = frame['student_id'] if 'student_id' in frame.columns else None
-    if groups is not None:
-        splitter = GroupShuffleSplit(test_size=.2, random_state=42)
-        train_index, test_index = next(splitter.split(frame, groups=groups))
-        train, test = frame.iloc[train_index], frame.iloc[test_index]
-    else:
-        train, test = train_test_split(frame, test_size=.2, random_state=42, stratify=frame['next_semester_pass'])
-    if groups is not None and set(train['student_id']).intersection(test['student_id']):
-        raise SystemExit('Student leakage detected. The train and test partitions must be disjoint.')
-    if len(train) < 20 or train['next_semester_pass'].nunique() != 2:
-        raise SystemExit('The training partition is too small or contains only one class. Use a larger real dataset.')
-    if groups is not None:
-        train_val, validation = train_test_split(train, test_size=.2, random_state=42, stratify=train['next_semester_pass'], groups=train['student_id'])
-        if set(train_val['student_id']).intersection(validation['student_id']):
-            raise SystemExit('Student leakage detected between training and validation partitions.')
-    else:
-        train_val, validation = train_test_split(train, test_size=.2, random_state=42, stratify=train['next_semester_pass'])
-    preprocessor = ColumnTransformer([('numeric', Pipeline([('impute', SimpleImputer(strategy='median')), ('scale', StandardScaler())]), FEATURES)], sparse_threshold=0)
+        raise SystemExit(f'Missing required dataset columns: {", ".join(missing)}')
+
+    for column in RAW_FEATURES:
+        values = pd.to_numeric(frame[column], errors='coerce')
+        invalid = frame[column].notna() & values.isna()
+        if invalid.any():
+            raise SystemExit(f'{column} must contain numeric values or blanks.')
+        frame[column] = values
+
+    labels = pd.to_numeric(frame[TARGET], errors='coerce')
+    if labels.isna().any() or not set(labels.unique()).issubset({0, 1}):
+        raise SystemExit('placed must contain only verified binary outcomes 0 and 1.')
+    frame[TARGET] = labels.astype(int)
+    if len(frame) < 20 or frame[TARGET].nunique() != 2:
+        raise SystemExit('At least 20 real labeled rows from both placement classes are required.')
+
+    featured = engineer_features(frame)
+    train, validation, test = split_dataset(featured)
     candidates = {
-        'Decision Tree': DecisionTreeClassifier(max_depth=6, min_samples_leaf=3, class_weight='balanced', random_state=42),
-        'Random Forest': RandomForestClassifier(n_estimators=200, max_depth=10, min_samples_leaf=3, class_weight='balanced', random_state=42, n_jobs=-1),
+        'Decision Tree': DecisionTreeClassifier(
+            max_depth=6, min_samples_leaf=3, class_weight='balanced', random_state=42,
+        ),
+        'Random Forest': RandomForestClassifier(
+            n_estimators=200, max_depth=10, min_samples_leaf=3,
+            class_weight='balanced', random_state=42, n_jobs=-1,
+        ),
     }
-    validation_results = {}
-    fitted = {}
+
+    validation_scores = {}
     for name, estimator in candidates.items():
-        pipeline = Pipeline([('preprocess', preprocessor), ('model', estimator)])
-        pipeline.fit(train_val[FEATURES], train_val['next_semester_pass'])
-        calibrated = False
-        model = pipeline
-        if name == 'Random Forest':
-            # Calibrate on validation labels only; test labels never enter model fitting.
-            model = CalibratedClassifierCV(estimator=pipeline, method='sigmoid', cv='prefit')
-            model.fit(validation[FEATURES], validation['next_semester_pass'])
-            calibrated = True
-        prediction = model.predict(validation[FEATURES])
-        validation_results[name] = f1_score(validation['next_semester_pass'], prediction, zero_division=0)
-        fitted[name] = (model, calibrated)
-    selected = max(validation_results, key=validation_results.get)
-    model, calibrated = fitted[selected]
-    predicted = model.predict(test[FEATURES])
-    metrics = {'accuracy': float(accuracy_score(test['next_semester_pass'], predicted)), 'precision': float(precision_score(test['next_semester_pass'], predicted, zero_division=0)), 'recall': float(recall_score(test['next_semester_pass'], predicted, zero_division=0)), 'f1': float(f1_score(test['next_semester_pass'], predicted, zero_division=0)), 'confusionMatrix': confusion_matrix(test['next_semester_pass'], predicted, labels=[0, 1]).tolist(), 'report': classification_report(test['next_semester_pass'], predicted, labels=[0, 1], zero_division=0, output_dict=True)}
-    artifact = {'model': model, 'selectedModel': selected, 'feature_names': FEATURES, 'target': 'next_semester_pass', 'metrics': metrics, 'dataset': {'name': args.csv.name, 'rows': len(frame), 'features': len(FEATURES), 'train': len(train_val), 'validation': len(validation), 'test': len(test), 'source': 'User-provided dataset; provenance and consent must be verified by the institution.'}, 'version': hashlib.sha256(args.csv.read_bytes()).hexdigest()[:12], 'calibrated': calibrated, 'trainedAt': datetime.now(timezone.utc).isoformat(), 'validationResults': validation_results}
+        pipeline = Pipeline([
+            ('preprocess', ColumnTransformer([
+                ('numeric', SimpleImputer(strategy='median'), FEATURE_NAMES),
+            ])),
+            ('model', estimator),
+        ])
+        pipeline.fit(train[FEATURE_NAMES], train[TARGET])
+        validation_scores[name] = f1_score(
+            validation[TARGET], pipeline.predict(validation[FEATURE_NAMES]), zero_division=0,
+        )
+
+    selected_name = max(validation_scores, key=validation_scores.get)
+    final_model = Pipeline([
+        ('preprocess', ColumnTransformer([
+            ('numeric', SimpleImputer(strategy='median'), FEATURE_NAMES),
+        ])),
+        ('model', candidates[selected_name]),
+    ])
+    train_validation = pd.concat([train, validation])
+    final_model.fit(train_validation[FEATURE_NAMES], train_validation[TARGET])
+    predicted = final_model.predict(test[FEATURE_NAMES])
+
+    metrics = {
+        'accuracy': float(accuracy_score(test[TARGET], predicted)),
+        'precision': float(precision_score(test[TARGET], predicted, zero_division=0)),
+        'recall': float(recall_score(test[TARGET], predicted, zero_division=0)),
+        'f1': float(f1_score(test[TARGET], predicted, zero_division=0)),
+        'confusionMatrix': confusion_matrix(test[TARGET], predicted, labels=[0, 1]).tolist(),
+        'report': classification_report(
+            test[TARGET], predicted, labels=[0, 1],
+            target_names=['Not Placed', 'Placed'], zero_division=0, output_dict=True,
+        ),
+    }
+    artifact = {
+        'model': final_model,
+        'selectedModel': selected_name,
+        'feature_names': FEATURE_NAMES,
+        'target': TARGET,
+        'metrics': metrics,
+        'dataset': {
+            'rows': len(frame),
+            'features': len(FEATURE_NAMES),
+            'train': len(train),
+            'validation': len(validation),
+            'test': len(test),
+            'modelFitRows': len(train_validation),
+            'splitStrategy': 'student-grouped' if 'student_id' in frame else 'stratified-random-no-student-id',
+        },
+        'version': hashlib.sha256(args.csv.read_bytes()).hexdigest()[:12],
+        'calibrated': False,
+        'trainedAt': datetime.now(timezone.utc).isoformat(),
+    }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(artifact, args.output)
-    print(json.dumps({'selectedModel': selected, 'metrics': metrics, 'output': str(args.output)}, indent=2))
+    print(json.dumps({
+        'selectedModel': selected_name,
+        'metrics': metrics,
+        'output': str(args.output),
+    }, indent=2))
 
 
 if __name__ == '__main__':

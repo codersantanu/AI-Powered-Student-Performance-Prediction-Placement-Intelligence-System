@@ -3,7 +3,7 @@ from sqlalchemy import select
 from .extensions import db
 from .models import Prediction
 from .validation import ApiError, number, student_required, text
-from .ml import model_info, predict
+from .ml import RAW_FEATURES, TARGET, model_info, predict
 
 prediction_bp = Blueprint('prediction', __name__)
 
@@ -18,13 +18,21 @@ def metrics():
 def generate(user):
     data = request.get_json(silent=True) or {}
     target = text(data, 'target', maximum=100)
-    if target != 'next_semester':
-        raise ApiError('The connected model supports only the next_semester target. A different target requires a separately trained model.')
+    if target != TARGET:
+        raise ApiError(f'The connected model predicts {TARGET!r}. A different target requires a separately trained model.')
     raw = data.get('inputs')
     if not isinstance(raw, dict):
         raise ApiError('Provide the required academic inputs.')
-    ranges = {'previousMarks': (0, 100), 'currentMarks': (0, 100), 'sgpa': (0, 10), 'cgpa': (0, 10), 'attendance': (0, 100), 'studyHours': (0, 24), 'backlogs': (0, 50), 'assessmentScore': (0, 100)}
-    inputs = {key: number(raw, key, *ranges[key], required=True, integer=key == 'backlogs') for key in ranges}
+    missing = [key for key in RAW_FEATURES if key not in raw]
+    extra = sorted(set(raw) - set(RAW_FEATURES))
+    if missing or extra:
+        details = []
+        if missing:
+            details.append(f'missing: {", ".join(missing)}')
+        if extra:
+            details.append(f'unexpected: {", ".join(extra)}')
+        raise ApiError(f'Input fields do not match the placement model contract ({"; ".join(details)}).')
+    inputs = {key: number(raw, key, 0, 100, required=True) for key in RAW_FEATURES}
     try:
         result = predict(inputs)
     except ValueError as error:

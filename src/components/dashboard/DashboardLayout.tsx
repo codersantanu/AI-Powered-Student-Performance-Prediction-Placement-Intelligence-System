@@ -30,6 +30,7 @@ export const adminNavigation: { label: string; path: string; icon: LucideIcon }[
   { label: 'Reports & Analytics', path: '/admin/reports', icon: FileText },
 ];
 function initials(name: string) { return name.split(' ').filter(Boolean).slice(0, 2).map((n) => n[0]).join('').toUpperCase(); }
+function assessmentRoute(category: string) { return category === 'Psychometric' ? '/student/psychometric-assessment' : category === 'Behavioural' ? '/student/behavioural-assessment' : '/student/technical-assessment'; }
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const { user, isPreview, logout } = useAuth();
   const workspace = useWorkspace();
@@ -79,7 +80,32 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         <header className="workspace-header" ref={headerRef}>
           <div className="header-left"><button type="button" className="icon-button sidebar-toggle" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => { if (window.innerWidth <= 960) setDrawer(true); else setCollapsed((c) => !c); }}>{collapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}</button><button type="button" className="icon-button mobile-menu" aria-label="Open navigation drawer" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={22} /></button><div className="header-title"><div className="breadcrumbs"><Link to="/">StudentIQ</Link><ChevronRight size={12} /><span>{isAdmin ? 'Admin' : 'Student'}</span><ChevronRight size={12} /><strong>{active?.label || 'Dashboard'}</strong></div><p>Welcome back! Here's your academic overview.</p></div></div>
           <div className="header-right"><div className={`global-search${searchOpen ? ' global-search--active' : ''}`}><Search size={16} /><input ref={searchRef} aria-label="Search workspace" placeholder="Search anything…" value={query} onFocus={() => { setSearchOpen(true); setPopover(null); }} onChange={(e) => { setQuery(e.target.value); setSearchOpen(true); setPopover(null); }} onKeyDown={(e) => { if (e.key === 'Enter' && searchResults[0]) selectSearchResult(searchResults[0].path); }} />{query && searchResults.length > 0 && <div className="search-results"><span className="popover-label">PAGES</span>{searchResults.map(({ label, path, icon: Icon }) => <button type="button" key={path} onClick={() => selectSearchResult(path)}><Icon size={16} /><span>{label}</span><ChevronRight size={13} /></button>)}</div>}{query && searchResults.length === 0 && <div className="search-results no-results">No pages match “{query}”.</div>}</div>
-            <div className="header-popover-anchor"><button type="button" className={`icon-button notification-button${popover === 'notifications' ? ' is-active' : ''}`} aria-label="Notifications" aria-expanded={popover === 'notifications'} onClick={() => { setPopover(popover === 'notifications' ? null : 'notifications'); setSearchOpen(false); }}><Bell size={20} strokeWidth={1.6} />{upcoming.length > 0 && <span />}</button>{popover === 'notifications' && <div className="header-popover notifications-popover"><div className="popover-heading"><strong>Upcoming assessments</strong><Badge tone="purple">{upcoming.length}</Badge></div>{upcoming.length ? upcoming.slice(0, 4).map((assessment) => <Link key={assessment.id} to={isAdmin ? '/admin/assessments' : `/student/${assessment.category === 'Psychometric' ? 'psychometric-assessment' : 'technical-assessment'}`} onClick={() => setPopover(null)}><span className="notification-icon"><FileText size={17} /></span><div><strong>{assessment.title}</strong><span>{assessment.dueAt ? `Due ${new Date(assessment.dueAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : 'No due date'}</span></div></Link>) : <p className="popover-empty">You're all caught up. No upcoming assessments.</p>}</div>}</div>
+            <div className="header-popover-anchor">
+              <button
+                type="button"
+                className={`icon-button notification-button${popover === 'notifications' ? ' is-active' : ''}`}
+                aria-label="Notifications"
+                aria-expanded={popover === 'notifications'}
+                onClick={() => { setPopover(popover === 'notifications' ? null : 'notifications'); setSearchOpen(false); }}
+              >
+                <Bell size={20} strokeWidth={1.6} />{upcoming.length > 0 && <span />}
+              </button>
+              {popover === 'notifications' && (
+                <div className="header-popover notifications-popover">
+                  <div className="popover-heading"><strong>Upcoming assessments</strong><Badge tone="purple">{upcoming.length}</Badge></div>
+                  {upcoming.length ? upcoming.slice(0, 4).map((assessment) => (
+                    <Link
+                      key={assessment.id}
+                      to={isAdmin ? '/admin/assessments' : assessmentRoute(assessment.category)}
+                      onClick={() => setPopover(null)}
+                    >
+                      <span className="notification-icon"><FileText size={17} /></span>
+                      <div><strong>{assessment.title}</strong><span>{assessment.dueAt ? `Due ${new Date(assessment.dueAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : 'No due date'}</span></div>
+                    </Link>
+                  )) : <p className="popover-empty">You're all caught up. No upcoming assessments.</p>}
+                </div>
+              )}
+            </div>
             <span className="header-divider" /><div className="header-popover-anchor"><button type="button" className="header-profile" aria-label="Open profile menu" aria-expanded={popover === 'profile'} onClick={() => { setPopover(popover === 'profile' ? null : 'profile'); setSearchOpen(false); }}><span className="student-avatar">{isAdmin ? 'AD' : initials(name)}</span><div><strong>{name}</strong><span>{isAdmin ? 'Administrator' : 'Student'}</span></div><ChevronDown size={14} /></button>{popover === 'profile' && <div className="header-popover profile-menu"><Link to={isAdmin ? '/admin/dashboard' : '/student/profile'} onClick={() => setPopover(null)}><UserRound size={15} />{isAdmin ? 'Admin dashboard' : 'My profile'}</Link><Link to="/" onClick={() => setPopover(null)}><Settings2 size={15} />Back to website</Link>{!isPreview && <button type="button" onClick={onLogout}><LogOut size={15} />Logout</button>}</div>}</div>
           </div>
         </header>

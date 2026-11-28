@@ -1,5 +1,6 @@
 from sqlalchemy import select
-from .models import AcademicRecord, AssessmentAttempt, StudySession
+from .assessment_models import SpecialAssessmentAttempt
+from .models import AcademicRecord, AssessmentAttempt, StudentProfile, StudySession
 
 
 def recommendations_for(student_id):
@@ -21,7 +22,14 @@ def recommendations_for(student_id):
     if sessions:
         recommendations.append({'id': 'study-routine', 'category': 'Study Behaviour', 'title': 'Build a sustainable study routine', 'description': 'You have recorded study sessions. Compare your routine with your goals and plan focused, manageable sessions.', 'priority': 'medium', 'action': 'Choose a few regular study times, log your sessions, and review your progress weekly.'})
     attempts = db.session.scalars(select(AssessmentAttempt).filter(AssessmentAttempt.student_id == student_id, AssessmentAttempt.submitted_at.isnot(None))).all()
-    if attempts:
+    profile_id = db.session.scalar(select(StudentProfile.id).filter_by(user_id=student_id))
+    special_attempt = profile_id and db.session.scalar(
+        select(SpecialAssessmentAttempt.id)
+        .filter_by(student_profile_id=profile_id)
+        .where(SpecialAssessmentAttempt.submitted_at.is_not(None))
+        .limit(1)
+    )
+    if attempts or special_attempt:
         recommendations.append({'id': 'assessment-review', 'category': 'Assessment Preparation', 'title': 'Turn assessment feedback into next steps', 'description': 'You have completed assessments. Reviewing your explanations can help identify topics to revisit.', 'priority': 'medium', 'action': 'Review your incorrect answers, write down the reasoning, and try a similar practice question.'})
     recommendations.extend([
         {'id': 'technical-practice', 'category': 'Technical Skills', 'title': 'Apply your skills to a small project', 'description': 'A small, well-documented project can connect your technical learning to a practical problem.', 'priority': 'low', 'action': 'Choose one skill you want to practice and build a small project around it.', 'resourceUrl': 'https://docs.python.org/3/tutorial/'},

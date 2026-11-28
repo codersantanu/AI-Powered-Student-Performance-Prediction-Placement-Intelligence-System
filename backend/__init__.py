@@ -1,10 +1,12 @@
-"""StudentIQ Flask application factory. MySQL is local/production; SQLite is test-only."""
+"""StudentIQ Flask application factory."""
 import os
 from datetime import timedelta
+from pathlib import Path
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager, get_jwt, get_jwt_identity, jwt_required, verify_jwt_in_request
 from flask_migrate import Migrate
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 from .extensions import db
@@ -16,19 +18,25 @@ migrate = Migrate()
 
 def create_app(config=None):
     app = Flask(__name__)
-    database_url = os.getenv('DATABASE_URL')
-    if not database_url and not config:
-        raise RuntimeError('DATABASE_URL is required. Configure the backend environment.')
+    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+    auth_mode = (os.getenv('JWT_AUTH_MODE', 'cookie') or 'cookie').strip().lower()
+    if config and config.get('JWT_AUTH_MODE'):
+        auth_mode = str(config['JWT_AUTH_MODE']).strip().lower()
+    if auth_mode not in {'cookie', 'bearer'}:
+        raise RuntimeError('JWT_AUTH_MODE must be either cookie or bearer.')
+    cookie_secure = os.getenv('JWT_COOKIE_SECURE', 'false').strip().lower() in {'1', 'true', 'yes', 'on'}
     app.config.update(
-        SQLALCHEMY_DATABASE_URI=database_url or 'sqlite://',
+        SQLALCHEMY_DATABASE_URI=os.getenv('DATABASE_URL') or 'sqlite:///studentiq_local.db',
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         SQLALCHEMY_ENGINE_OPTIONS={'pool_pre_ping': True, 'pool_recycle': 1800},
         MAX_CONTENT_LENGTH=5 * 1024 * 1024 + 64 * 1024,
         JWT_SECRET_KEY=(config or {}).get('JWT_SECRET_KEY', os.getenv('JWT_SECRET_KEY', '')),
         JWT_ACCESS_TOKEN_EXPIRES=timedelta(minutes=30),
-        JWT_TOKEN_LOCATION=['headers', 'cookies'] if os.getenv('JWT_AUTH_MODE', 'bearer') == 'cookie' else ['headers'],
+        JWT_AUTH_MODE=auth_mode,
+        JWT_TOKEN_LOCATION=['headers', 'cookies'] if auth_mode == 'cookie' else ['headers'],
         JWT_ERROR_MESSAGE_KEY='message',
-        JWT_COOKIE_SECURE=True,
+        JWT_COOKIE_SECURE=cookie_secure,
+        JWT_COOKIE_SAMESITE='Lax',
         JWT_COOKIE_CSRF_PROTECT=True,
     )
     if config:
@@ -43,7 +51,9 @@ def create_app(config=None):
 
     @app.before_request
     def verify_current_account():
-        if request.method == 'OPTIONS' or request.path == '/api/health':
+        if request.method == 'OPTIONS' or request.path in {
+            '/api/health', '/api/auth/login', '/api/auth/register',
+        }:
             return None
         verify_jwt_in_request(optional=True)
         identity = get_jwt_identity()
@@ -75,7 +85,8 @@ def create_app(config=None):
 
     @app.get('/api/health')
     def health():
-        return jsonify(status='ok', service='StudentIQ API')
+        db.session.execute(text('SELECT 1'))
+        return jsonify(status='ok', service='StudentIQ API', database='ok')
 
     from .auth import auth_bp
     from .student import student_bp

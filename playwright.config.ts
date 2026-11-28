@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
 const port = process.env.VITE_TEST_PORT || '5173';
-const apiUrl = process.env.VITE_TEST_API_URL || '';
+const apiUrl = process.env.VITE_TEST_API_URL || 'http://localhost:5000/api';
 
 export default defineConfig({
   testDir: './tests',
