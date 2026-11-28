@@ -38,6 +38,10 @@ def number(data, key, minimum=None, maximum=None, required=False, integer=False)
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise ApiError(f'{key} must be numeric.')
+    if integer and isinstance(value, float) and not value.is_integer():
+        raise ApiError(f'{key} must be an integer.')
+    if integer and isinstance(value, str) and not re.fullmatch(r'[+-]?\d+', value.strip()):
+        raise ApiError(f'{key} must be an integer.')
     try:
         value = int(value) if integer else float(value)
     except (TypeError, ValueError):

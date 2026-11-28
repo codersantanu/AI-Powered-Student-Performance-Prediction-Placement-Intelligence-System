@@ -1,7 +1,9 @@
 import pytest
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import inspect
 from backend import create_app
 from backend.extensions import db
+from backend.validation import ApiError, number
 
 
 def test_app_factory_does_not_create_database_schema():
@@ -16,7 +18,7 @@ def test_app_factory_does_not_create_database_schema():
 
 @pytest.fixture()
 def app():
-    app = create_app({'TESTING': True, 'SQLALCHEMY_DATABASE_URI': 'sqlite://', 'JWT_SECRET_KEY': 'test-only-secret-key-with-more-than-32-characters'})
+    app = create_app({'TESTING': True, 'JWT_AUTH_MODE': 'bearer', 'SQLALCHEMY_DATABASE_URI': 'sqlite://', 'JWT_SECRET_KEY': 'test-only-secret-key-with-more-than-32-characters'})
     with app.app_context():
         db.create_all()
         yield app
@@ -61,12 +63,48 @@ def test_registration_login_and_session(client):
     response = login(client)
     assert response.status_code == 200
     assert response.get_json()['user']['role'] == 'student'
-    assert client.get('/api/auth/session').status_code == 200
     headers = auth_header(response)
+    assert client.get('/api/auth/session', headers=headers).status_code == 200
     assert client.get('/api/auth/me', headers=headers).get_json()['user']['email'] == 'student@example.com'
     assert client.get('/api/auth/session', headers=headers).status_code == 200
     assert client.post('/api/auth/logout', headers=headers).status_code == 200
     assert client.get('/api/auth/me', headers=headers).status_code == 401
+
+
+def test_cookie_auth_does_not_return_access_jwt_to_javascript():
+    app = create_app({
+        'TESTING': True,
+        'JWT_AUTH_MODE': 'cookie',
+        'SQLALCHEMY_DATABASE_URI': 'sqlite://',
+        'JWT_SECRET_KEY': 'test-only-secret-key-with-more-than-32-characters',
+    })
+    with app.app_context():
+        db.create_all()
+        client = app.test_client()
+        assert register(client).status_code == 201
+        response = login(client)
+        assert response.status_code == 200
+        assert 'access_token' not in response.get_json()
+        assert 'access_token_cookie=' in '\n'.join(response.headers.getlist('Set-Cookie'))
+        assert 'HttpOnly' in '\n'.join(response.headers.getlist('Set-Cookie'))
+        assert client.get('/api/auth/me').status_code == 200
+
+        csrf_token = response.get_json()['csrf_token']
+        assert client.post('/api/auth/logout').status_code == 401
+        assert client.post(
+            '/api/auth/logout',
+            headers={'X-CSRF-TOKEN': csrf_token},
+        ).status_code == 200
+        assert client.get('/api/auth/me').status_code == 401
+        db.session.remove()
+        db.drop_all()
+
+
+def test_integer_validation_rejects_fractional_numbers():
+    with pytest.raises(ApiError, match='must be an integer'):
+        number({'semester': 1.5}, 'semester', integer=True)
+    with pytest.raises(ApiError, match='must be an integer'):
+        number({'semester': '1.5'}, 'semester', integer=True)
 
 
 def test_duplicate_registration(client):
@@ -166,6 +204,88 @@ def test_technical_assessment_server_scoring(client, app):
     assert 'correctAnswer' not in report['data']['results'][0]['review'][0]
 
 
+def test_expired_generic_assessment_cannot_be_started(client):
+    register(client)
+    headers = auth_header(login(client))
+    from backend.models import Assessment
+
+    expired = Assessment(
+        title='Expired assessment',
+        category='Expired test',
+        difficulty='Basic',
+        duration=10,
+        due_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    db.session.add(expired)
+    db.session.commit()
+    response = client.post(
+        '/api/assessments/start',
+        headers=headers,
+        json={'assessmentId': expired.id},
+    )
+    assert response.status_code == 404
+    assert response.get_json()['message'] == 'This assessment is no longer available.'
+
+
+def test_admin_question_creation_validates_question_text(client, app):
+    make_admin(app)
+    headers = auth_header(login(client, 'admin@example.com', 'AdminPassword123!'))
+    response = client.post(
+        '/api/admin/questions',
+        headers=headers,
+        json={
+            'options': ['A', 'B', 'C', 'D'],
+            'correctIndex': 0,
+            'category': 'Validation test',
+            'difficulty': 'Basic',
+        },
+    )
+    assert response.status_code == 400
+    assert 'text must be a non-empty text value' in response.get_json()['message']
+
+
+def test_admin_question_bank_crud(client, app):
+    make_admin(app)
+    headers = auth_header(login(client, 'admin@example.com', 'AdminPassword123!'))
+    assert client.get('/api/admin/questions').status_code == 401
+    assert client.get('/api/admin/questions', headers=headers).status_code == 200
+    created = client.post(
+        '/api/admin/questions',
+        headers=headers,
+        json={
+            'text': 'Choose the correct answer.',
+            'options': ['One', 'Two', 'Three', 'Four'],
+            'correctIndex': 2,
+            'category': 'Question CRUD',
+            'difficulty': 'Intermediate',
+            'explanation': 'The third option is correct.',
+        },
+    )
+    assert created.status_code == 201
+    question_id = created.get_json()['id']
+    assert created.get_json()['correctIndex'] == 2
+    updated = client.put(
+        f'/api/admin/questions/{question_id}',
+        headers=headers,
+        json={
+            'text': 'Choose the updated answer.',
+            'options': ['Alpha', 'Beta', 'Gamma', 'Delta'],
+            'correctIndex': 1,
+            'category': 'Question CRUD updated',
+            'difficulty': 'Advanced',
+            'explanation': '',
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.get_json()['text'] == 'Choose the updated answer.'
+    assert updated.get_json()['correctIndex'] == 1
+    assert client.delete(
+        f'/api/admin/questions/{question_id}',
+        headers=headers,
+    ).status_code == 200
+    assert client.get('/api/admin/questions', headers=headers).get_json() == []
+
+
 def test_prediction_unavailable_without_model(client, monkeypatch):
     monkeypatch.setenv('MODEL_PATH', 'does-not-exist.joblib')
     import backend.ml
@@ -260,6 +380,18 @@ def test_reports_use_real_records(client):
     assert pdf.status_code == 200
     assert pdf.mimetype == 'application/pdf'
     assert len(client.get('/api/student/reports/history', headers=headers).get_json()) == 1
+
+
+def test_pdf_reports_escape_user_text(client):
+    from backend.reports import render_pdf
+
+    pdf = render_pdf(
+        'Student <Draft>',
+        '<b>Unclosed student name',
+        None,
+        {'notes': ['An unclosed <i> user-provided tag']},
+    )
+    assert pdf.getvalue().startswith(b'%PDF')
 
 
 def test_academic_records_use_frontend_field_names_and_populated_reports(client, app):

@@ -181,7 +181,7 @@ def questions(user):
     difficulty = text(data, 'difficulty', maximum=20)
     if difficulty not in ['Basic', 'Intermediate', 'Advanced']:
         raise ApiError('Choose a valid difficulty.')
-    question = Question(text=data.get('text'), options=options, correct_index=correct, category=text(data, 'category', maximum=100), difficulty=difficulty, explanation=text(data, 'explanation', required=False, maximum=2000))
+    question = Question(text=text(data, 'text', maximum=2000), options=options, correct_index=correct, category=text(data, 'category', maximum=100), difficulty=difficulty, explanation=text(data, 'explanation', required=False, maximum=2000))
     db.session.add(question)
     db.session.commit()
     return jsonify(record_public(question)), 201

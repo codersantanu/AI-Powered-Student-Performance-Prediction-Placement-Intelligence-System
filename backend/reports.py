@@ -8,6 +8,7 @@ from reportlab.pdfgen import canvas
 from reportlab.lib.colors import HexColor
 from reportlab.platypus import Paragraph
 from reportlab.lib.styles import getSampleStyleSheet
+from xml.sax.saxutils import escape
 from .extensions import db
 from .assessment_models import SpecialAssessmentAttempt
 from .models import AcademicRecord, AssessmentAttempt, Prediction, Report, SkillEntry, StudyGoal, StudySession, User
@@ -114,7 +115,7 @@ def render_pdf(title, student, semester, data):
     width, height = A4
 
     def write(text, size=10, bold=False):
-        paragraph = Paragraph(str(text), style['Heading2'] if bold else style['BodyText'])
+        paragraph = Paragraph(escape(str(text)), style['Heading2'] if bold else style['BodyText'])
         paragraph.wrapOn(pdf, width - 46, height - 50)
         return paragraph
 

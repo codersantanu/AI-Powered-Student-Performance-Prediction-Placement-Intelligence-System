@@ -28,6 +28,12 @@ def start(user):
     assessment = db.session.get(Assessment, number(data, 'assessmentId', 1, required=True, integer=True))
     if not assessment:
         raise ApiError('This assessment was not found.', 404)
+    if assessment.due_at:
+        due_at = assessment.due_at
+        if due_at.tzinfo is None:
+            due_at = due_at.replace(tzinfo=timezone.utc)
+        if due_at < datetime.now(timezone.utc):
+            raise ApiError('This assessment is no longer available.', 404)
     questions = list(db.session.scalars(select(Question).filter_by(category=assessment.category, difficulty=assessment.difficulty)).all())
     if not questions:
         raise ApiError('No questions are available for this assessment. Please contact your administrator.')

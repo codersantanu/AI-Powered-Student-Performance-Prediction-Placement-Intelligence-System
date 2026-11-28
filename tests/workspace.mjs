@@ -102,11 +102,11 @@ test('student and admin workspace interactions and responsive layouts', async ()
       console.log(`PASS: ${route} at five widths`);
     }
     await page.goto(`${baseUrl}/admin/assessments?preview=1`, { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('.workspace-content h1')).toHaveText('Imported Assessment Suites');
+    await expect(page.locator('.workspace-content h1')).toHaveText('Assessment Management');
     await expect(page.getByText('SQLite assessment banks', { exact: false })).toBeVisible();
     await expect(page.getByText(/Psychometric dimension scores are unavailable when source mappings are missing/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Publish Assessment', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Add Question', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add question', exact: true })).toBeDisabled();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${baseUrl}/student/dashboard?preview=1`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Open navigation drawer' }).click();
